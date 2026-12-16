@@ -109,3 +109,9 @@ svg .bar{fill:var(--acento-suave);stroke:var(--acento)}
 .caja.simple ol{margin:.3rem 0 .6rem;padding-left:1.3rem}
 .caja.simple .idea{font-weight:600;margin-bottom:0}
 .caja.simple p{margin:.45rem 0}
+.crono{list-style:none;padding-left:0;margin:1rem 0;border-left:3px solid var(--acento)}
+.crono>li{position:relative;padding:.2rem 0 .8rem 1.3rem;margin-bottom:.6rem}
+.crono>li::before{content:"";position:absolute;left:-.55rem;top:.45rem;width:.8rem;height:.8rem;border-radius:50%;background:var(--acento);border:2px solid var(--fondo)}
+.crono h3{margin:.1rem 0 .4rem}
+.crono-ep{margin:0;font-size:.85rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--acento)}
+.crono-ver{margin:.3rem 0 0;font-size:.95rem}
