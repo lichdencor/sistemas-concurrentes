@@ -108,3 +108,4 @@ svg .bar{fill:var(--acento-suave);stroke:var(--acento)}
 .caja.simple .caja-t{font-size:1.1rem;color:var(--add)}
 .caja.simple ol{margin:.3rem 0 .6rem;padding-left:1.3rem}
 .caja.simple .idea{font-weight:600;margin-bottom:0}
+.caja.simple p{margin:.45rem 0}
