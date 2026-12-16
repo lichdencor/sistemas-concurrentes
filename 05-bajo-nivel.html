@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exclusión mutua de bajo nivel · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad III</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li class=actual><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">05 · Unidad III</p>
+<h1>Exclusión mutua de bajo nivel</h1>
+<p class="bajada">Sección crítica, intentos fallidos, Dekker, Peterson, test-and-set, CAS, spinlocks y modelo de memoria.</p>
+
+<h2>1. El problema de la sección crítica</h2>
+<p>Objetivo: para un recurso protegido, <b>a lo sumo un</b> participante ejecuta la sección crítica a la vez. Cada participante se divide en cuatro partes:</p>
+<pre class="codigo"><code>loop
+    resto                  -- código que no toca el recurso
+    protocolo de entrada   -- &quot;pido permiso&quot;
+    SECCIÓN CRÍTICA        -- uso del recurso compartido
+    protocolo de salida    -- &quot;aviso que salí&quot;
+end loop</code></pre>
+<p>Una solución correcta debe cumplir:</p>
+<ol>
+<li><b>Exclusión mutua:</b> nunca dos en la sección crítica.</li>
+<li><b>Progreso (sin interbloqueo):</b> si nadie está adentro y alguien quiere entrar, alguno entra. Quien está en el resto no puede impedirlo.</li>
+<li><b>Espera acotada (sin inanición):</b> hay un límite a cuántas veces otros pueden entrar antes que uno que ya pidió.</li>
+</ol>
+<p><b>Método analítico:</b> identificá qué instrucciones son realmente atómicas, intercalá los pasos de dos participantes y verificá las tres propiedades. Para refutar, alcanza una traza.</p>
+
+<h2>2. Intentos fallidos (y por qué fallan)</h2>
+<h3>Intento 1: consultar y después marcar</h3>
+<pre class="codigo" data-lang="pseudocódigo"><code>// compartido: ocupado = false
+while (ocupado) { }    // ¿está libre?
+ocupado = true;        // marco
+// sección crítica
+ocupado = false;</code></pre>
+<p><b>Falla la exclusión mutua.</b> Traza: A lee <code>ocupado == false</code>; B lee <code>ocupado == false</code>; A escribe true y entra; B escribe true y entra. Ambos adentro. La consulta y la marca no son una sola operación atómica: es la misma carrera que <code>contador++</code>.</p>
+<h3>Intento 2: alternancia estricta por turnos</h3>
+<pre class="codigo" data-lang="pseudocódigo"><code>// compartido: turno = 0
+// hilo i (el otro es j = 1 - i)
+while (turno != i) { }
+// sección crítica
+turno = j;</code></pre>
+<p>Cumple exclusión mutua, pero <b>falla el progreso</b>: si le toca al hilo j y j está en su resto (o terminó), el hilo i espera para siempre aunque el recurso esté libre. Además obliga a alternar: nadie puede entrar dos veces seguidas.</p>
+<h3>Intento 3: marcar intención y después consultar</h3>
+<pre class="codigo" data-lang="pseudocódigo"><code>quiere[i] = true;
+while (quiere[j]) { }
+// sección crítica
+quiere[i] = false;</code></pre>
+<p>Cumple exclusión, pero puede haber <b>interbloqueo</b>: ambos ponen <code>quiere = true</code> y luego ambos esperan al otro para siempre. Si además cada uno "retira y reintenta" a la vez, aparece un <b>livelock</b>.</p>
+
+<h2>3. Soluciones por software</h2>
+<p><b>Dekker</b> (primera solución correcta para dos procesos) combina marcas de intención con una variable de turno: cuando ambos compiten, el que no tiene el turno retira temporalmente su intención y cede el paso. <b>Peterson</b> (1981) simplifica la idea:</p>
+<pre class="codigo" data-lang="pseudocódigo"><code>// compartido: quiere[0] = quiere[1] = false; turno
+// hilo i, con j = 1 - i
+quiere[i] = true;            // 1. anuncio que quiero
+turno = j;                   // 2. cedo el turno al otro
+while (quiere[j] &amp;&amp; turno == j) { }   // 3. espero solo si el otro quiere Y es su turno
+// SECCIÓN CRÍTICA
+quiere[i] = false;           // salida</code></pre>
+<ul>
+<li><b>Exclusión:</b> si ambos quieren, la <b>última</b> escritura en <code>turno</code> favorece al otro: quien escribió último espera.</li>
+<li><b>Progreso:</b> si solo uno quiere, <code>quiere[j]</code> es falso y entra sin esperar.</li>
+<li><b>Espera acotada (1):</b> al salir, i pone <code>quiere[i] = false</code>; si vuelve a pedir, pone <code>turno = j</code> y deja pasar a j primero.</li>
+</ul>
+
+<div class="caja ojo"><p class="caja-t">Peterson presupone memoria secuencialmente consistente</p><p>Funciona si las lecturas y escrituras son atómicas y se ven en orden de programa. En CPUs y compiladores modernos eso <b>no</b> está garantizado (reordenamientos, cachés). En Java habría que declarar las variables <code>volatile</code> o usar <code>AtomicBoolean</code>/<code>AtomicInteger</code>. En la práctica se usan las primitivas de hardware.</p></div>
+
+<h2>4. Qué aporta el hardware</h2>
+<div class="tabla"><table>
+<tr><th>Mecanismo</th><th>Funcionamiento</th><th>Límite</th></tr>
+<tr><td><b>Inhibir interrupciones</b></td><td>Evita expropiación en la CPU local durante una sección breve del núcleo.</td><td>Los demás núcleos siguen accediendo. Solo para código del kernel y muy corto.</td></tr>
+<tr><td><b>Test-and-set (TAS)</b></td><td>Lee el valor anterior y marca ocupado en una operación atómica. Solo entra quien encontró libre.</td><td>Espera ocupada; sin orden de llegada (puede haber inanición).</td></tr>
+<tr><td><b>Compare-and-swap (CAS)</b></td><td>Compara el dato con un valor esperado y lo reemplaza solo si coincide; devuelve si tuvo éxito.</td><td>Si otro lo modificó antes, hay que reintentar. Problema ABA.</td></tr>
+<tr><td><b>Fetch-and-add</b></td><td>Suma y devuelve el valor anterior atómicamente.</td><td>Base de contadores atómicos y de "ticket locks" justos.</td></tr>
+<tr><td><b>Spinlock</b> (espera ocupada)</td><td>Reintenta mientras el cerrojo siga ocupado.</td><td>Consume CPU. Para esperas largas conviene suspender al hilo (semáforo, monitor).</td></tr>
+</table></div>
+<div class="dos"><div><pre class="codigo" data-lang="java"><code>// Spinlock con test-and-set
+class Spinlock {
+  private final AtomicBoolean ocupado =
+      new AtomicBoolean(false);
+  void lock() {
+    while (ocupado.getAndSet(true)) {
+      Thread.onSpinWait();   // pista a la CPU
+    }
+  }
+  void unlock() { ocupado.set(false); }
+}</code></pre></div><div><pre class="codigo" data-lang="java"><code>// Incremento sin bloqueo con CAS
+AtomicLong c = new AtomicLong();
+void incrementar() {
+  long viejo, nuevo;
+  do {
+    viejo = c.get();
+    nuevo = viejo + 1;
+  } while (!c.compareAndSet(viejo, nuevo));
+}
+// = c.incrementAndGet()</code></pre></div></div>
+<p>El <code>AtomicLong</code> del TP 7 (1.600.000 exactos) usa este mecanismo por hardware.</p>
+
+<div class="caja add"><p class="caja-t">Bajo nivel de los lenguajes: visibilidad y modelo de memoria</p><p>Además de la atomicidad, un lenguaje concurrente define <b>cuándo una escritura de un hilo es visible</b> para otro. En Java lo fija el <i>Java Memory Model</i> mediante la relación <b>happens-before</b>:</p>
+<ul><li>Liberar un monitor (salir de <code>synchronized</code>) sucede antes de que otro lo adquiera.</li>
+<li>Escribir una variable <code>volatile</code> sucede antes de cada lectura posterior de esa variable.</li>
+<li><code>t.start()</code> sucede antes que todo lo de <code>t</code>; todo lo de <code>t</code> sucede antes de que <code>t.join()</code> retorne.</li></ul>
+<p>Sin una de estas relaciones, el compilador y la CPU pueden reordenar o cachear: un hilo podría quedar en <code>while (!listo) {}</code> para siempre aunque otro haya puesto <code>listo = true</code>. <code>volatile</code> da visibilidad y orden, pero <b>no</b> hace atómico <code>x++</code>.</p></div>
+<div class="caja clave"><p class="caja-t">Región crítica condicional</p><p>A veces no alcanza con exclusividad: para retirar de una cola se necesita exclusividad <b>y</b> al menos un elemento. Si está vacía, el consumidor debe esperar <b>de un modo que deje entrar al productor</b> (liberando el lock). Esa es la idea que implementan los monitores con variables de condición (página 09).</p></div>
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 5.1 · Refutar el intento 1</p><p>Escribí una traza de dos hilos que viole la exclusión mutua en el intento 1.</p><details><summary>Ver resolución</summary><div class="sol"><div class=tabla><table><tr><th>Paso</th><th>A</th><th>B</th><th>ocupado</th></tr>
+<tr><td>1</td><td>lee false, sale del while</td><td></td><td>false</td></tr><tr><td>2</td><td></td><td>lee false, sale del while</td><td>false</td></tr>
+<tr><td>3</td><td>escribe true, entra a SC</td><td></td><td>true</td></tr><tr><td>4</td><td></td><td>escribe true, entra a SC</td><td>true</td></tr></table></div><p>Ambos en la sección crítica. Una sola traza alcanza para refutar.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 5.2 · Peterson con el orden cambiado</p><p>¿Qué pasa si en Peterson se invierte el orden de las dos primeras líneas (<code>turno = j</code> antes de <code>quiere[i] = true</code>)?</p><details><summary>Ver resolución</summary><div class="sol"><p>Se rompe la exclusión mutua. Traza: A pone turno = B. B pone turno = A. B pone quiere[B] = true; evalúa quiere[A] (false) → entra. A pone quiere[A] = true; evalúa quiere[B] && turno == B → turno es A, así que no espera → entra. Ambos adentro. El anuncio de intención tiene que ser visible <b>antes</b> de ceder el turno.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 5.3 · ¿Spinlock o semáforo?</p><p>(a) Proteger 3 instrucciones que actualizan un contador en un kernel multiprocesador. (b) Esperar que un backend HTTP responda (hasta 2 s).</p><details><summary>Ver resolución</summary><div class="sol"><p>(a) Spinlock: la espera es muy corta y suspender/reanudar costaría más que girar. (b) Bloqueo con suspensión (semáforo, monitor): girar 2 s desperdicia un núcleo entero. El TP 7 usa <code>tryAcquire(tiempo)</code>, que suspende al hilo.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="11"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. ¿Qué tres propiedades debe cumplir una solución a la sección crítica?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Atomicidad, consistencia, durabilidad</button><button type="button" class="mc-op" data-i="1">Exclusión mutua, progreso y espera acotada</button><button type="button" class="mc-op" data-i="2">Velocidad, justicia y orden</button><button type="button" class="mc-op" data-i="3">Seguridad, CAS y TAS</button></div><p class="mc-ex" hidden>Progreso = sin interbloqueo; espera acotada = sin inanición.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. El intento «while(ocupado){}; ocupado = true» falla en…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Progreso</button><button type="button" class="mc-op" data-i="1">Exclusión mutua</button><button type="button" class="mc-op" data-i="2">Nada</button><button type="button" class="mc-op" data-i="3">Espera acotada solamente</button></div><p class="mc-ex" hidden>Ambos pueden leer libre antes de que alguno escriba.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. La alternancia estricta por turnos falla en…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Exclusión mutua</button><button type="button" class="mc-op" data-i="1">Progreso</button><button type="button" class="mc-op" data-i="2">Compilación</button><button type="button" class="mc-op" data-i="3">Atomicidad</button></div><p class="mc-ex" hidden>Si le toca al ausente, el interesado espera para siempre.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">4. Marcar intención y luego esperar al otro (sin turno) puede producir…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Interbloqueo</button><button type="button" class="mc-op" data-i="1">Dos en la sección crítica</button><button type="button" class="mc-op" data-i="2">Desbordamiento</button><button type="button" class="mc-op" data-i="3">Nada</button></div><p class="mc-ex" hidden>Ambos marcan y ambos esperan.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. En Peterson, si ambos quieren entrar, entra…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">El que escribió turno primero</button><button type="button" class="mc-op" data-i="1">El que NO escribió último en turno</button><button type="button" class="mc-op" data-i="2">Siempre el 0</button><button type="button" class="mc-op" data-i="3">Ninguno</button></div><p class="mc-ex" hidden>Quien escribió último cede y espera.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Peterson en una CPU moderna sin volatile/atomics…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Funciona siempre</button><button type="button" class="mc-op" data-i="1">Puede fallar por reordenamientos de memoria</button><button type="button" class="mc-op" data-i="2">No compila</button><button type="button" class="mc-op" data-i="3">Es más rápido</button></div><p class="mc-ex" hidden>Presupone consistencia secuencial.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">7. Test-and-set…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Lee el valor anterior y marca ocupado atómicamente</button><button type="button" class="mc-op" data-i="1">Compara y reemplaza si coincide</button><button type="button" class="mc-op" data-i="2">Suspende al hilo</button><button type="button" class="mc-op" data-i="3">Inhibe interrupciones</button></div><p class="mc-ex" hidden>Solo entra quien encontró libre.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. Compare-and-swap reemplaza el valor…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Siempre</button><button type="button" class="mc-op" data-i="1">Solo si coincide con el esperado</button><button type="button" class="mc-op" data-i="2">Solo si es cero</button><button type="button" class="mc-op" data-i="3">Nunca</button></div><p class="mc-ex" hidden>Si otro lo cambió, se reintenta.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. Inhibir interrupciones como exclusión mutua…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Sirve en multiprocesador</button><button type="button" class="mc-op" data-i="1">No protege de otros núcleos</button><button type="button" class="mc-op" data-i="2">Es lo recomendado en usuario</button><button type="button" class="mc-op" data-i="3">Es una forma de CAS</button></div><p class="mc-ex" hidden>Solo afecta a la CPU local.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. ¿Cuándo conviene un spinlock?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Esperas largas</button><button type="button" class="mc-op" data-i="1">Esperas muy cortas, típicamente en el kernel</button><button type="button" class="mc-op" data-i="2">Siempre</button><button type="button" class="mc-op" data-i="3">Para esperar E/S</button></div><p class="mc-ex" hidden>Girando se consume CPU.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">11. En Java, volatile…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Hace atómico x++</button><button type="button" class="mc-op" data-i="1">Da visibilidad y orden, pero no atomicidad de x++</button><button type="button" class="mc-op" data-i="2">Equivale a synchronized</button><button type="button" class="mc-op" data-i="3">Es un semáforo</button></div><p class="mc-ex" hidden>Para atomicidad compuesta hace falta lock o atomic.</p></div>
+<nav class="pie"><a class="ant" href="04-hebras.html">← Procesos, hebras y planificación</a><a href="index.html">Índice</a><a class="sig" href="06-semaforos.html">Semáforos →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

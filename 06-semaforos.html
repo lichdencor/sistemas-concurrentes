@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Semáforos · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad IV · TP 4</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li class=actual><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">06 · Unidad IV · TP 4</p>
+<h1>Semáforos</h1>
+<p class="bajada">Permisos, valores 0, 1 y N, encuentro, barreras y grafos de precedencia con semáforos. TP 4 resuelto con código Java.</p>
+
+<h2>1. Qué es un semáforo</h2>
+<p>Un semáforo (Dijkstra) es un contador de <b>permisos</b> más una cola de espera, con dos operaciones <b>atómicas</b>:</p>
+<ul>
+<li><b>wait</b> (P, down, acquire): si hay permiso, lo toma y sigue; si no, el hilo se <b>bloquea</b> (sin espera ocupada).</li>
+<li><b>signal</b> (V, up, release): si hay alguien esperando, lo despierta y le entrega el permiso; si no, el permiso queda guardado.</li>
+</ul>
+<pre class="codigo" data-lang="pseudocódigo"><code>wait(s):   if s.valor &gt; 0 then s.valor := s.valor - 1
+           else bloquear al proceso en s.cola
+signal(s): if s.cola no vacía then despertar a uno de s.cola
+           else s.valor := s.valor + 1</code></pre>
+<p><b>Invariante:</b> valor = inicial + signals − waits completados ≥ 0.</p>
+<h2>2. Elegir el valor inicial</h2>
+<p>El valor inicial surge de <b>qué puede hacer cada participante antes de que ocurra el primer evento</b>.</p>
+<div class="tabla"><table>
+<tr><th>Inicial</th><th>Representa</th><th>Uso</th></tr>
+<tr><td><b>0</b></td><td>Una espera / un aviso</td><td>B necesita que A termine: A hace <code>signal(fin)</code> al terminar y B hace <code>wait(fin)</code> antes.</td></tr>
+<tr><td><b>1</b></td><td>Acceso exclusivo (mutex)</td><td>Todos hacen <code>wait(m)</code> antes y <code>signal(m)</code> después, sobre el <b>mismo</b> semáforo.</td></tr>
+<tr><td><b>N</b></td><td>Un recurso con N cupos</td><td>Estacionamiento: el auto N+1 espera. En el TP 7, <code>Semaphore(2, true)</code> por backend; en HAProxy, <code>maxconn</code>.</td></tr>
+</table></div>
+<p>Un semáforo <b>binario</b> admite 0 o 1 permiso; uno <b>contador</b>, varios. Un <b>mutex</b> tiene <i>dueño</i> (lo libera quien lo tomó); un semáforo permite que un hilo señale a otro. En Java, con <code>Semaphore(1)</code> hay que cuidar que nadie devuelva permisos de más: un <code>release()</code> extra crea un segundo permiso.</p>
+<pre class="codigo" data-lang="java"><code>import java.util.concurrent.Semaphore;
+Semaphore mutex = new Semaphore(1);          // binario
+Semaphore cupos = new Semaphore(5, true);    // contador, justo (FIFO)
+mutex.acquire();                             // wait (puede lanzar InterruptedException)
+try {
+    // sección crítica
+} finally {
+    mutex.release();                         // signal SIEMPRE, aunque haya excepción
+}
+if (cupos.tryAcquire(3, TimeUnit.SECONDS)) { ... }   // espera acotada</code></pre>
+
+<h2>3. Patrones básicos</h2>
+<h3>Encuentro (rendezvous) de dos</h3>
+<p>Dos amigos van al cine; cualquiera puede llegar primero, pero entran juntos. <code>llegoA = 0</code>, <code>llegoB = 0</code>. Cada uno <b>anuncia antes de esperar</b>.</p>
+<div class="dos"><div><pre class="codigo"><code>// Amigo A
+llegar()
+signal(llegoA)
+wait(llegoB)
+entrar()</code></pre></div><div><pre class="codigo"><code>// Amigo B
+llegar()
+signal(llegoB)
+wait(llegoA)
+entrar()</code></pre></div></div>
+<p>Si ambos esperan primero, <b>interbloqueo</b>: nadie anuncia. Con una sola señal compartida, el primero podría consumir su propio aviso.</p>
+<h3>Barrera para N (de un solo uso)</h3>
+<pre class="codigo" data-lang="pseudocódigo"><code>// llegaron = 0; mutex = 1; puerta = 0
+wait(mutex)
+llegaron := llegaron + 1
+if llegaron = N then
+    for k := 1 to N do signal(puerta)     // el último abre para todos
+signal(mutex)                              // liberar ANTES de esperar
+wait(puerta)
+// sección posterior a la barrera</code></pre>
+<p>Antes de la llegada N hay 0 permisos en <code>puerta</code>; después, uno por participante. Si se reutiliza en varias rondas, hay que separar generaciones (barrera de dos fases o <code>CyclicBarrier</code> en Java) para que un hilo rápido no consuma permisos de la ronda anterior.</p>
+
+<div class="caja clave"><p class="caja-t">Precedencia con semáforos: un semáforo por arista</p><p>Para un grafo de precedencia: cada arista SI → SJ tiene su propio semáforo sIJ en 0. SI hace <code>signal(sIJ)</code> al terminar; SJ hace <code>wait(sIJ)</code> antes de empezar. Si un nodo tiene dos sucesores, emite <b>dos</b> signal distintos: un único permiso compartido habilitaría a uno solo.</p></div>
+<h2>4. TP 4 resuelto</h2>
+<div class="caja tp"><p class="caja-t">Consigna del TP 4 · Programación de semáforos</p><p>1) Escribir los ejemplos del TP 2 con semáforos (pseudocódigo). 2) Codificar los ejercicios del libro: Problemas resueltos, Ejemplo 4 y Ejemplo 8; Problemas propuestos, Ejercicio 16, con captura de cada ejecución.</p></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 1 · Caso A: polinomio S1–S5</p><svg class="grafo" viewBox="0 0 520 230" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="80.0" y1="60.0" x2="178.0" y2="60.0" class="arista" marker-end="url(#fl)"/>
+<text x="129.0" y="74.0" class="etq">s12</text>
+<line x1="218.4" y1="67.8" x2="309.7" y2="106.4" class="arista" marker-end="url(#fl)"/>
+<text x="260.2" y="100.3" class="etq">s24</text>
+<line x1="149.2" y1="169.3" x2="308.9" y2="121.3" class="arista" marker-end="url(#fl)"/>
+<text x="231.9" y="158.9" class="etq">s34</text>
+<line x1="350.0" y1="115.0" x2="438.0" y2="115.0" class="arista" marker-end="url(#fl)"/>
+<text x="394.0" y="129.0" class="etq">s45</text>
+<circle cx="60" cy="60" r="20" class="nodo hl"/>
+<text x="60" y="65" class="nt">S1</text>
+<circle cx="200" cy="60" r="20" class="nodo"/>
+<text x="200" y="65" class="nt">S2</text>
+<circle cx="130" cy="175" r="20" class="nodo hl"/>
+<text x="130" y="180" class="nt">S3</text>
+<circle cx="330" cy="115" r="20" class="nodo"/>
+<text x="330" y="120" class="nt">S4</text>
+<circle cx="460" cy="115" r="20" class="nodo"/>
+<text x="460" y="120" class="nt">S5</text>
+</svg><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="pascal-fc"><code>semaphore s12 := 0; semaphore s24 := 0;
+semaphore s34 := 0; semaphore s45 := 0;
+cobegin
+  begin  S1: cuad := x*x;  signal(s12);  end;
+  begin  wait(s12);  S2: m1 := a*cuad;  signal(s24);  end;
+  begin  S3: m2 := b*x;  signal(s34);  end;
+  begin  wait(s24); wait(s34);  S4: z := m1 + m2;  signal(s45);  end;
+  begin  wait(s45);  S5: y := z + c;  end;
+coend;</code></pre>
+<p>S1 y S3 no esperan nada. Cada variable tiene un único escritor y quien la lee lo hace después del signal correspondiente. Con a = 2, b = 3, c = 4, x = 2: cuad 4, m1 8, m2 6, z 14, y = <b>18</b> = 2·2² + 3·2 + 4. Un orden posible: S1, S3, S2, S4, S5. Si S3 termina primero, el permiso de s34 queda guardado hasta que P4 lo tome.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 1 · Caso B: figura a</p><svg class="grafo" viewBox="0 0 510 240" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="68.5" y1="122.3" x2="149.7" y2="88.5" class="arista" marker-end="url(#fl)"/>
+<text x="112.9" y="118.6" class="etq">s12</text>
+<line x1="68.5" y1="137.7" x2="209.7" y2="196.5" class="arista" marker-end="url(#fl)"/>
+<text x="135.2" y="180.3" class="etq">s15</text>
+<line x1="188.9" y1="73.5" x2="279.2" y2="42.2" class="arista" marker-end="url(#fl)"/>
+<text x="237.3" y="71.3" class="etq">s23</text>
+<line x1="188.7" y1="87.2" x2="279.5" y2="122.1" class="arista" marker-end="url(#fl)"/>
+<text x="230.5" y="118.0" class="etq">s24</text>
+<line x1="316.9" y1="45.7" x2="431.4" y2="118.2" class="arista" marker-end="url(#fl)"/>
+<text x="368.8" y="94.4" class="etq">s36</text>
+<line x1="320.0" y1="130.0" x2="428.0" y2="130.0" class="arista" marker-end="url(#fl)"/>
+<text x="374.0" y="144.0" class="etq">s46</text>
+<line x1="248.9" y1="198.5" x2="429.2" y2="137.1" class="arista" marker-end="url(#fl)"/>
+<text x="342.3" y="181.3" class="etq">s56</text>
+<circle cx="50" cy="130" r="20" class="nodo hl"/>
+<text x="50" y="135" class="nt">S1</text>
+<circle cx="170" cy="80" r="20" class="nodo"/>
+<text x="170" y="85" class="nt">S2</text>
+<circle cx="230" cy="205" r="20" class="nodo"/>
+<text x="230" y="210" class="nt">S5</text>
+<circle cx="300" cy="35" r="20" class="nodo"/>
+<text x="300" y="40" class="nt">S3</text>
+<circle cx="300" cy="130" r="20" class="nodo"/>
+<text x="300" y="135" class="nt">S4</text>
+<circle cx="450" cy="130" r="20" class="nodo"/>
+<text x="450" y="135" class="nt">S6</text>
+</svg><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="pascal-fc"><code>semaphore s12, s15, s23, s24, s36, s46, s56 := 0;
+cobegin
+  begin  S1;  signal(s12); signal(s15);  end;
+  begin  wait(s12);  S2;  signal(s23); signal(s24);  end;
+  begin  wait(s23);  S3;  signal(s36);  end;
+  begin  wait(s24);  S4;  signal(s46);  end;
+  begin  wait(s15);  S5;  signal(s56);  end;
+  begin  wait(s36); wait(s46); wait(s56);  S6;  end;
+coend;</code></pre>
+<p><b>Bifurcaciones:</b> S1 hace dos signal, uno por sucesor. Si S2 y S5 compartieran un semáforo, un signal dejaría un permiso y una rama esperaría para siempre. <b>Unión de tres:</b> los tres wait seguidos equivalen a «terminaron S3, S4 y S5». Un orden posible: S1, S2, S3, S5, S4, S6.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 1 · Caso C: figura b</p><svg class="grafo" viewBox="0 0 530 240" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="62.0" y1="119.5" x2="131.3" y2="76.6" class="arista" marker-end="url(#fl)"/>
+<text x="101.9" y="110.5" class="etq">s12</text>
+<line x1="61.6" y1="141.1" x2="131.7" y2="187.8" class="arista" marker-end="url(#fl)"/>
+<text x="91.1" y="176.8" class="etq">s13</text>
+<line x1="170.0" y1="65.0" x2="238.0" y2="65.0" class="arista" marker-end="url(#fl)"/>
+<text x="204.0" y="79.0" class="etq">s24</text>
+<line x1="279.4" y1="60.0" x2="353.7" y2="40.6" class="arista" marker-end="url(#fl)"/>
+<text x="319.1" y="63.9" class="etq">s45</text>
+<line x1="274.8" y1="78.5" x2="358.8" y2="155.2" class="arista" marker-end="url(#fl)"/>
+<text x="310.0" y="128.2" class="etq">s46</text>
+<line x1="169.8" y1="197.4" x2="353.2" y2="172.9" class="arista" marker-end="url(#fl)"/>
+<text x="262.8" y="199.0" class="etq">s36</text>
+<line x1="391.9" y1="45.7" x2="466.4" y2="93.2" class="arista" marker-end="url(#fl)"/>
+<text x="423.8" y="81.9" class="etq">s57</text>
+<line x1="392.2" y1="159.8" x2="466.1" y2="116.2" class="arista" marker-end="url(#fl)"/>
+<text x="434.2" y="150.6" class="etq">s67</text>
+<circle cx="45" cy="130" r="20" class="nodo hl"/>
+<text x="45" y="135" class="nt">S1</text>
+<circle cx="150" cy="65" r="20" class="nodo"/>
+<text x="150" y="70" class="nt">S2</text>
+<circle cx="150" cy="200" r="20" class="nodo"/>
+<text x="150" y="205" class="nt">S3</text>
+<circle cx="260" cy="65" r="20" class="nodo"/>
+<text x="260" y="70" class="nt">S4</text>
+<circle cx="375" cy="35" r="20" class="nodo"/>
+<text x="375" y="40" class="nt">S5</text>
+<circle cx="375" cy="170" r="20" class="nodo"/>
+<text x="375" y="175" class="nt">S6</text>
+<circle cx="485" cy="105" r="20" class="nodo"/>
+<text x="485" y="110" class="nt">S7</text>
+</svg><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="pascal-fc"><code>semaphore s12, s13, s24, s45, s46, s36, s57, s67 := 0;
+cobegin
+  begin  S1;  signal(s12); signal(s13);  end;
+  begin  wait(s12);  S2;  signal(s24);  end;
+  begin  wait(s13);  S3;  signal(s36);  end;
+  begin  wait(s24);  S4;  signal(s45); signal(s46);  end;
+  begin  wait(s45);  S5;  signal(s57);  end;
+  begin  wait(s46); wait(s36);  S6;  signal(s67);  end;
+  begin  wait(s57); wait(s67);  S7;  end;
+coend;</code></pre>
+<p><b>Unión selectiva:</b> S3 condiciona solo a S6. Una barrera común perdería el orden válido S1, S2, S4, S5, S3, S6, S7.</p>
+<p><b>Orden de los wait:</b> que S6 haga <code>wait(s46)</code> antes que <code>wait(s36)</code> no obliga a S4 a terminar antes que S3: un permiso emitido antes queda guardado.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Justificación de las tres soluciones</p><details><summary>Ver resolución</summary><div class="sol">
+<ul><li><b>Seguridad:</b> en cada arista SI → SJ el único que hace signal es SI y SJ hace wait antes de ejecutar: SJ nunca se adelanta.</li>
+<li><b>Progreso:</b> los grafos son acíclicos; las operaciones sin predecesores arrancan solas y liberan al resto en cadena. No puede formarse un ciclo de esperas.</li>
+<li><b>Alcance:</b> cada operación y cada arista se usan una vez; al final no quedan permisos sin consumir. No contempla repetir el grafo con iteraciones superpuestas.</li>
+<li><b>Exploración de estados:</b> A 26 estados / 3 de 3 órdenes / 0 bloqueos; B 149 / 8 de 8 / 0; C 124 / 7 de 7 / 0.</li></ul></div></details></div>
+<div class="ejercicio"><p class="ej-t">Anexo · Los tres grafos programados en Java</p><p>Un hilo por operación y un <code>Semaphore(0)</code> por arista. <code>acquire()</code> = wait, <code>release()</code> = signal. Con el argumento <code>traza</code> muestra una corrida; sin argumentos repite cada grafo 100 veces y verifica precedencias, unicidad y que no queden permisos.</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="java"><code>import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadLocalRandom;
+
+public class PrecedenciasTP4 {
+
+    // Grafo de precedencia: n operaciones S1..Sn y una arista {i, j} por cada SI -&gt; SJ.
+    record Grafo(String nombre, int n, int[][] aristas) {}
+
+    static final Grafo POLINOMIO = new Grafo(&quot;Polinomio S1-S5&quot;, 5,
+            new int[][] {{1, 2}, {2, 4}, {3, 4}, {4, 5}});
+    static final Grafo FIGURA_A = new Grafo(&quot;Figura a&quot;, 6,
+            new int[][] {{1, 2}, {1, 5}, {2, 3}, {2, 4}, {3, 6}, {4, 6}, {5, 6}});
+    static final Grafo FIGURA_B = new Grafo(&quot;Figura b&quot;, 7,
+            new int[][] {{1, 2}, {1, 3}, {2, 4}, {4, 5}, {4, 6}, {3, 6}, {5, 7}, {6, 7}});
+
+    static final int CORRIDAS = 100;
+    static final long A = 2, B = 3, C = 4;
+
+    // Variables del polinomio: cada una tiene un único escritor.
+    static long x, cuad, m1, m2, z, y;
+
+    static void operacionPolinomio(int k) {
+        switch (k) {
+            case 1 -&gt; cuad = x * x;
+            case 2 -&gt; m1 = A * cuad;
+            case 3 -&gt; m2 = B * x;
+            case 4 -&gt; z = m1 + m2;
+            case 5 -&gt; y = z + C;
+            default -&gt; { }
+        }
+    }
+
+    record Resultado(List&lt;Integer&gt; orden, boolean bloqueo, int permisosResiduales) {}
+
+    // Una ejecución: un hilo por operación y un Semaphore(0) por arista.
+    // acquire() cumple el papel de wait y release() el de signal.
+    static Resultado ejecutar(Grafo g, boolean polinomio, boolean traza) throws InterruptedException {
+        Semaphore[] sem = new Semaphore[g.aristas().length];
+        for (int e = 0; e &lt; sem.length; e++) {
+            sem[e] = new Semaphore(0);
+        }
+        List&lt;Integer&gt; orden = Collections.synchronizedList(new ArrayList&lt;&gt;());
+        Thread[] hilos = new Thread[g.n() + 1];
+
+        for (int k = 1; k &lt;= g.n(); k++) {
+            final int s = k;
+            hilos[s] = new Thread(() -&gt; {
+                try {
+                    for (int e = 0; e &lt; g.aristas().length; e++) {
+                        if (g.aristas()[e][1] == s) {
+                            sem[e].acquire();                      // wait(sIJ)
+                        }
+                    }
+                    Thread.sleep(ThreadLocalRandom.current().nextInt(3));
+                    if (polinomio) {
+                        operacionPolinomio(s);
+                    }
+                    synchronized (orden) {                         // registra y muestra en el mismo orden
+                        orden.add(s);
+                        if (traza) {
+                            StringBuilder avisos = new StringBuilder();
+                            for (int[] ar : g.aristas()) {
+                                if (ar[0] == s) {
+                                    avisos.append(&quot; signal(s&quot;).append(s).append(ar[1]).append(&quot;)&quot;);
+                                }
+                            }
+                            System.out.println(&quot;  S&quot; + s + &quot; ejecutada&quot; + (avisos.length() &gt; 0 ? &quot; -&gt;&quot; + avisos : &quot;&quot;));
+                        }
+                    }
+                    for (int e = 0; e &lt; g.aristas().length; e++) {
+                        if (g.aristas()[e][0] == s) {
+                            sem[e].release();                      // signal(sIJ)
+                        }
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }, &quot;S&quot; + s);
+        }
+        for (int k = 1; k &lt;= g.n(); k++) {
+            hilos[k].start();
+        }
+        boolean bloqueo = false;
+        for (int k = 1; k &lt;= g.n(); k++) {
+            hilos[k].join(2000);
+            if (hilos[k].isAlive()) {
+                bloqueo = true;
+                hilos[k].interrupt();
+            }
+        }
+        int residuales = 0;
+        for (Semaphore se : sem) {
+            residuales += se.availablePermits();
+        }
+        return new Resultado(new ArrayList&lt;&gt;(orden), bloqueo, residuales);
+    }
+
+    static boolean esCorrecta(Grafo g, Resultado r) {
+        if (r.bloqueo() || r.permisosResiduales() != 0 || r.orden().size() != g.n()) {
+            return false;
+        }
+        if (new HashSet&lt;&gt;(r.orden()).size() != g.n()) {
+            return false;                                          // alguna S se repitió
+        }
+        for (int[] ar : g.aristas()) {
+            if (r.orden().indexOf(ar[0]) &gt; r.orden().indexOf(ar[1])) {
+                return false;                                      // precedencia violada
+            }
+        }
+        return true;
+    }
+
+    static void mostrarTraza() throws InterruptedException {
+        for (Grafo g : new Grafo[] {POLINOMIO, FIGURA_A, FIGURA_B}) {
+            boolean pol = g == POLINOMIO;
+            if (pol) {
+                x = 2;
+            }
+            System.out.println(g.nombre() + &quot;:&quot;);
+            Resultado r = ejecutar(g, pol, true);
+            System.out.println(&quot;  Orden: &quot; + r.orden() + &quot;  -&gt;  &quot; + (esCorrecta(g, r) ? &quot;respeta el grafo&quot; : &quot;ERROR&quot;));
+            if (pol) {
+                System.out.println(&quot;  Con a = 2, b = 3, c = 4, x = 2: cuad = &quot; + cuad + &quot;, m1 = &quot; + m1
+                        + &quot;, m2 = &quot; + m2 + &quot;, z = &quot; + z + &quot;, y = &quot; + y);
+            }
+            System.out.println();
+        }
+    }
+
+    static boolean verificar() throws InterruptedException {
+        int totalOk = 0;
+        for (Grafo g : new Grafo[] {POLINOMIO, FIGURA_A, FIGURA_B}) {
+            boolean pol = g == POLINOMIO;
+            int ok = 0;
+            Set&lt;List&lt;Integer&gt;&gt; distintos = new HashSet&lt;&gt;();
+            List&lt;Integer&gt; muestra = null;
+            for (int i = 0; i &lt; CORRIDAS; i++) {
+                if (pol) {
+                    x = -4 + i % 9;                                // nueve valores de x entre -4 y 4
+                }
+                Resultado r = ejecutar(g, pol, false);
+                boolean bien = esCorrecta(g, r) &amp;&amp; (!pol || y == A * x * x + B * x + C);
+                if (bien) {
+                    ok++;
+                    distintos.add(r.orden());
+                    muestra = r.orden();
+                }
+            }
+            totalOk += ok;
+            System.out.println(g.nombre() + &quot;: &quot; + ok + &quot;/&quot; + CORRIDAS + &quot; ejecuciones correctas&quot;);
+            System.out.println(&quot;  Muestra: &quot; + muestra);
+            System.out.println(&quot;  Órdenes distintos observados: &quot; + distintos.size());
+            System.out.println(&quot;  Precedencias, unicidad y permisos: &quot; + (ok == CORRIDAS ? &quot;OK&quot; : &quot;FALLA&quot;));
+            if (pol) {
+                System.out.println(&quot;  Resultado numérico comprobado para x entre -4 y 4&quot;);
+            }
+            System.out.println();
+        }
+        System.out.println(&quot;TOTAL: &quot; + totalOk + &quot;/&quot; + 3 * CORRIDAS + &quot; correctas&quot;);
+        return totalOk == 3 * CORRIDAS;
+    }
+
+    public static void main(String[] args) throws InterruptedException {
+        if (args.length &gt; 0 &amp;&amp; args[0].equals(&quot;traza&quot;)) {
+            mostrarTraza();
+        } else if (!verificar()) {
+            System.exit(1);
+        }
+    }
+}</code></pre>
+<p><b>Resultados:</b> traza del polinomio [3, 1, 2, 4, 5] con y = 18; figura a [1, 2, 3, 5, 4, 6]; figura b [1, 3, 2, 4, 5, 6, 7]. Verificación: <b>300/300 correctas</b>, con 3, 8 y 7 órdenes distintos observados (todos los válidos). Código de salida 0.</p></div></details></div>
+<div class="caja ojo"><p class="caja-t">Ejercicio 2 del TP 4: quedó pendiente</p><p>La guía pide el «Ejemplo 4», «Ejemplo 8» y «Ejercicio 16» de un libro, pero no dice qué libro ni qué páginas. En el TP quedó anotado como pendiente de enunciados. Si conseguís las páginas, se pueden resolver y sumar a esta página.</p></div>
+<h2>Ejercicios extra</h2>
+<div class="ejercicio"><p class="ej-t">Extra 6.1 · A antes que B y C</p><p>A debe terminar antes que B y que C. B y C pueden ir en cualquier orden. ¿Qué semáforos usás?</p><details><summary>Ver resolución</summary><div class="sol"><p>Dos semáforos en 0, <code>sAB</code> y <code>sAC</code>. A hace <code>signal(sAB); signal(sAC)</code>. B hace <code>wait(sAB)</code> y C <code>wait(sAC)</code>. (También funciona un solo semáforo con dos signal, pero uno por arista es más claro y evita que un sucesor tome los dos permisos si tuviera un loop.)</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Extra 6.2 · Multiplex</p><p>A lo sumo 3 hilos pueden estar en una zona a la vez. Escribí el código.</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="java"><code>Semaphore zona = new Semaphore(3);
+zona.acquire();
+try { usarZona(); } finally { zona.release(); }</code></pre></div></details></div>
+<div class="ejercicio"><p class="ej-t">Extra 6.3 · Ping-pong alternado</p><p>Dos hilos deben imprimir ping, pong, ping, pong… empezando por ping. Usá semáforos.</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo"><code>// sPing = 1, sPong = 0
+Ping: loop { wait(sPing); print(&quot;ping&quot;); signal(sPong); }
+Pong: loop { wait(sPong); print(&quot;pong&quot;); signal(sPing); }</code></pre><p>El valor inicial 1 en sPing es lo que decide quién empieza. Es una alternancia estricta a propósito.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="12"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. wait (P) sobre un semáforo con valor 0…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Lo deja en −1 y sigue</button><button type="button" class="mc-op" data-i="1">Bloquea al hilo</button><button type="button" class="mc-op" data-i="2">No hace nada</button><button type="button" class="mc-op" data-i="3">Lanza excepción</button></div><p class="mc-ex" hidden>Espera hasta que haya un permiso.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Un signal sin nadie esperando…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Se pierde</button><button type="button" class="mc-op" data-i="1">Deja el permiso guardado</button><button type="button" class="mc-op" data-i="2">Bloquea al que señala</button><button type="button" class="mc-op" data-i="3">Reinicia el semáforo</button></div><p class="mc-ex" hidden>A diferencia de notify.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">3. Para que B espere a que A termine, el semáforo empieza en…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">0</button><button type="button" class="mc-op" data-i="1">1</button><button type="button" class="mc-op" data-i="2">N</button><button type="button" class="mc-op" data-i="3">−1</button></div><p class="mc-ex" hidden>0 = espera.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. Para exclusión mutua, el semáforo empieza en…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">0</button><button type="button" class="mc-op" data-i="1">1</button><button type="button" class="mc-op" data-i="2">N</button><button type="button" class="mc-op" data-i="3">2</button></div><p class="mc-ex" hidden>Un único permiso.</p></div>
+<div class="mc" data-c="2"><p class="mc-q">5. Estacionamiento con 30 lugares:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Semaphore(0)</button><button type="button" class="mc-op" data-i="1">Semaphore(1)</button><button type="button" class="mc-op" data-i="2">Semaphore(30)</button><button type="button" class="mc-op" data-i="3">Semaphore(31)</button></div><p class="mc-ex" hidden>N cupos.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Diferencia mutex/semáforo binario:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Ninguna</button><button type="button" class="mc-op" data-i="1">El mutex tiene dueño: lo libera quien lo tomó</button><button type="button" class="mc-op" data-i="2">El semáforo es más lento</button><button type="button" class="mc-op" data-i="3">El mutex cuenta permisos</button></div><p class="mc-ex" hidden>Un semáforo permite que un hilo señale a otro.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. En el encuentro de dos amigos, si ambos hacen wait antes de signal…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Funciona</button><button type="button" class="mc-op" data-i="1">Interbloqueo</button><button type="button" class="mc-op" data-i="2">Entra uno solo</button><button type="button" class="mc-op" data-i="3">Entran dos veces</button></div><p class="mc-ex" hidden>Nadie anuncia su llegada.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. Si S1 tiene dos sucesores y se usa un único semáforo con un signal…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Ambos avanzan</button><button type="button" class="mc-op" data-i="1">Solo uno avanza; el otro espera para siempre</button><button type="button" class="mc-op" data-i="2">Ninguno avanza</button><button type="button" class="mc-op" data-i="3">Da igual</button></div><p class="mc-ex" hidden>Un signal = un permiso.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. En el TP 4, que S6 haga wait(s46) antes que wait(s36)…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Obliga a S4 a terminar antes que S3</button><button type="button" class="mc-op" data-i="1">No impone ese orden: los permisos quedan guardados</button><button type="button" class="mc-op" data-i="2">Produce interbloqueo</button><button type="button" class="mc-op" data-i="3">Es un error</button></div><p class="mc-ex" hidden>Un permiso emitido antes queda en el semáforo.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. Cuántas ejecuciones correctas dio PrecedenciasTP4 en total:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">100/100</button><button type="button" class="mc-op" data-i="1">300/300</button><button type="button" class="mc-op" data-i="2">297/300</button><button type="button" class="mc-op" data-i="3">3/3</button></div><p class="mc-ex" hidden>100 por grafo, 3 grafos.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">11. ¿Por qué release() va en un finally?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Por estilo</button><button type="button" class="mc-op" data-i="1">Para que el permiso vuelva aunque haya excepción</button><button type="button" class="mc-op" data-i="2">Porque Java lo exige</button><button type="button" class="mc-op" data-i="3">Para que sea atómico</button></div><p class="mc-ex" hidden>Si no, se pierden permisos.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">12. En la barrera de un solo uso, cada participante libera mutex…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Después de wait(puerta)</button><button type="button" class="mc-op" data-i="1">Antes de wait(puerta)</button><button type="button" class="mc-op" data-i="2">Nunca</button><button type="button" class="mc-op" data-i="3">Al final del programa</button></div><p class="mc-ex" hidden>Si no, el último no podría entrar a contar.</p></div>
+<nav class="pie"><a class="ant" href="05-bajo-nivel.html">← Exclusión mutua de bajo nivel</a><a href="index.html">Índice</a><a class="sig" href="07-problemas-clasicos.html">Problemas clásicos de sincronización →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

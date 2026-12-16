@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proyecto integrador: API gateway concurrente · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">TP 7</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li class=actual><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">12 · TP 7</p>
+<h1>Proyecto integrador: API gateway concurrente</h1>
+<p class="bajada">El gateway en Java: semáforos por backend, tres monitores, la carrera medida y el mapa de zonas críticas.</p>
+<div class="caja tp"><p class="caja-t">Consigna del TP 7 · Proyecto de integración</p><p>Diseñar e implementar un sistema concurrente pactado con la cátedra. Propuesta: <b>un API gateway propio en Java sobre Tomcat embebido</b> que reparte pedidos HTTP entre cuatro servidores Python. Es la continuación del TP 5: allá el balanceo lo hacía HAProxy; acá lo escribimos nosotros y cada decisión de concurrencia queda a la vista. Objetivos: usar monitores y semáforos, identificar cada zona crítica y mostrar con pruebas reproducibles qué pasa con y sin sincronización.</p></div>
+
+<h2>1. Arquitectura</h2>
+<p>El gateway escucha en el puerto 8080, recibe <code>/api/...</code>, elige un backend y reenvía. Backends: srv1 a srv4 (9001-9004), el mismo <code>backend.py</code> del TP 5, con <code>/lento</code> que tarda 2 s. Además hay un panel web en <code>/</code> y un cliente de carga con <code>java.net.http</code>.</p>
+<h3>Recorrido de un pedido</h3>
+<ol>
+<li>Tomcat toma la conexión y le asigna un hilo de su pool (<code>http-nio-8080-exec-N</code>, hasta 100 con <code>maxThreads</code>). Varios pedidos ejecutan el mismo código a la vez.</li>
+<li><b>Elegir backend:</b> el hilo entra al monitor <code>MonitorBackends</code> y obtiene el siguiente backend vivo (round-robin). Si no hay ninguno, espera dentro del monitor.</li>
+<li><b>Tomar permiso:</b> pide un permiso al semáforo de ese backend (2 permisos = como mucho 2 conexiones simultáneas).</li>
+<li><b>Reenviar:</b> hace el pedido HTTP <b>fuera de toda zona crítica</b>.</li>
+<li><b>Liberar y registrar:</b> devuelve el permiso en un <code>finally</code>, actualiza <code>Metricas</code> y deja un evento en la <code>Bitacora</code>.</li>
+</ol>
+<p>Hilos propios: <code>chequeo-salud</code> (cada segundo consulta <code>/salud</code>) y <code>escritor-bitacora</code> (vuelca eventos a disco).</p>
+
+<h2>2. Recursos compartidos y mecanismo elegido</h2>
+<div class="tabla"><table>
+<tr><th>Recurso</th><th>Quién lo usa</th><th>Mecanismo</th><th>Problema que resuelve</th></tr>
+<tr><td>Permisos de cada backend</td><td>Hilos de Tomcat</td><td><code>Semaphore(2, true)</code></td><td>Limitar conexiones simultáneas</td></tr>
+<tr><td><code>vivo[]</code> e índice</td><td>Tomcat y chequeo-salud</td><td>Monitor: <code>synchronized</code> + <code>wait/notifyAll</code></td><td>Elegir sin repetir y esperar un backend vivo</td></tr>
+<tr><td>Contadores</td><td>Tomcat y panel</td><td>Monitor: <code>synchronized</code></td><td>Varios campos relacionados sin pisarse</td></tr>
+<tr><td>Buffer de la bitácora</td><td>Tomcat (productores) y escritor (consumidor)</td><td><code>ReentrantLock</code> + 2 <code>Condition</code></td><td>Productor-consumidor acotado</td></tr>
+<tr><td><code>totalSinSincronizar</code></td><td>Tomcat</td><td>Ninguno, a propósito</td><td>Mostrar la condición de carrera</td></tr>
+</table></div>
+
+<h2>3. El semáforo por backend</h2>
+<pre class="codigo" data-lang="java"><code>this.permisos = new Semaphore(maxConexiones, true);   // true = justo (FIFO)
+
+private Backend tomarPermiso(Backend elegido) throws InterruptedException {
+    if (elegido.permisos.tryAcquire()) return elegido;          // sin esperar
+    for (Backend otro : monitor.vivosDespuesDe(elegido)) {      // probar los demás
+        if (otro.permisos.tryAcquire()) return otro;
+    }
+    if (elegido.permisos.tryAcquire(esperaPermisoMs, TimeUnit.MILLISECONDS)) {
+        return elegido;                                          // espera acotada (3 s)
+    }
+    return null;                                                 // → 503
+}
+
+// en service():
+metricas.inicioEnBackend(b);
+try {
+    codigo = reenviar(b, pedido, respuesta);
+} finally {
+    metricas.finEnBackend(b);
+    b.permisos.release();      // sin finally, cada excepción perdería un permiso
+}</code></pre>
+<p><b>Por qué semáforo y no monitor:</b> «quedan k conexiones libres» es exactamente el estado de un semáforo; <code>fair = true</code> da orden de llegada (sin inanición); <code>tryAcquire(tiempo)</code> permite rendirse a los 3 s.</p>
+<p><b>Prueba 2:</b> 24 pedidos lentos simultáneos → 8 respuestas 200 a los 2,1 s (4 backends × 2 permisos), 8 reciben 503 a los 3,1 s (venció la espera) y 8 consiguen permiso y terminan a los 4,1 s. <code>max simultaneo = 2</code> en los cuatro: el semáforo nunca dejó pasar un tercero.</p>
+
+<h2>4. Los tres monitores</h2>
+<p>Están explicados con código en la <a href="09-monitores.html">página 09</a>: <code>MonitorBackends</code> (round-robin + espera por un vivo con <code>wait(resta)</code>), <code>Metricas</code> (operación compuesta sobre tres campos) y <code>Bitacora</code> (productor-consumidor con dos <code>Condition</code>).</p>
+
+<h2>5. La carrera, medida</h2>
+<pre class="codigo" data-lang="java"><code>long leido = totalSinSincronizar;   // 1) leer
+Thread.yield();                     // agranda la ventana para que la carrera aparezca
+totalSinSincronizar = leido + 1;    // 2) escribir: pisa al otro</code></pre>
+<div class="tabla"><table>
+<tr><th>Paso</th><th>Hilo A</th><th>Hilo B</th><th>valor</th></tr>
+<tr><td>1</td><td>lee 5</td><td></td><td>5</td></tr><tr><td>2</td><td></td><td>lee 5</td><td>5</td></tr>
+<tr><td>3</td><td>escribe 6</td><td></td><td>6</td></tr><tr><td>4</td><td></td><td>escribe 6</td><td>6 (debería ser 7)</td></tr>
+</table></div>
+<div class="tabla"><table>
+<tr><th>Versión (8 hilos × 200.000)</th><th>Resultado</th><th>Perdidos</th><th>Por qué</th></tr>
+<tr><td><code>long++</code> sin sincronizar</td><td>1.595.805</td><td>4.195</td><td>Leer-sumar-escribir: tres pasos intercalables.</td></tr>
+<tr><td><code>synchronized</code></td><td>1.600.000</td><td>0</td><td>Exclusión mutua.</td></tr>
+<tr><td><code>AtomicLong</code></td><td>1.600.000</td><td>0</td><td>CAS por hardware.</td></tr>
+</table></div>
+<p>En el gateway: 400 pedidos con 50 hilos → protegido 400, sin sincronizar 372. Round-robin sin <code>synchronized</code>: desvío de hasta 61 elecciones porque dos hilos leen el mismo índice. Los números perdidos cambian en cada corrida (eso es una carrera); las versiones sincronizadas siempre son exactas.</p>
+
+<h2>6. Mapa de zonas críticas</h2>
+<div class="tabla"><table>
+<tr><th>Ubicación</th><th>Recurso</th><th>Mecanismo</th><th>Qué hace atómico</th></tr>
+<tr><td><code>MonitorBackends.elegir()</code></td><td>vivo[], indice</td><td>synchronized + wait</td><td>Elegir el siguiente vivo y avanzar el índice</td></tr>
+<tr><td><code>MonitorBackends.marcar()</code></td><td>vivo[]</td><td>synchronized + notifyAll</td><td>Cambiar el estado y avisar</td></tr>
+<tr><td><code>ProxyServlet.tomarPermiso()</code></td><td>permisos</td><td>Semaphore</td><td>Tomar una conexión</td></tr>
+<tr><td><code>ProxyServlet.service()</code></td><td>permisos</td><td>Semaphore (finally)</td><td>Devolver siempre el permiso</td></tr>
+<tr><td><code>Metricas.entrar()</code></td><td>total, enVuelo, máximo</td><td>synchronized</td><td>Tres campos relacionados</td></tr>
+<tr><td><code>Metricas.instantanea()</code></td><td>todos los contadores</td><td>synchronized</td><td>Lectura coherente para el panel</td></tr>
+<tr><td><code>Bitacora.registrar()</code></td><td>buffer</td><td>Lock + noLleno</td><td>Esperar lugar e insertar</td></tr>
+<tr><td><code>Bitacora.sacar()</code></td><td>buffer</td><td>Lock + noVacio</td><td>Esperar evento y retirarlo</td></tr>
+</table></div>
+<p>Las zonas están marcadas en el código con <code>&gt;&gt;&gt; ZONA CRITICA</code> y se listan con <code>grep -rn "ZONA CRITICA" src/</code>.</p>
+
+<h2>7. Interbloqueo, inanición y progreso</h2>
+<ul>
+<li><b>Sin interbloqueo:</b> ningún hilo retiene un mecanismo mientras espera otro (se rompe retención y espera).</li>
+<li><b>Sin inanición en semáforos:</b> modo justo.</li>
+<li><b>Progreso:</b> toda espera tiene límite (3 s por permiso, 6 s por backend vivo) y termina en 503.</li>
+<li><b>Trabajo lento fuera:</b> red y disco sin ningún lock tomado.</li>
+<li><b>Límites asumidos:</b> la bitácora llena frena a los pedidos (contrapresión deliberada); <code>notifyAll</code> despierta a todos aunque quizás solo uno pueda usar el backend que volvió.</li>
+</ul>
+
+<h2>8. Resultados de las seis pruebas</h2>
+<div class="tabla"><table>
+<tr><th>Prueba</th><th>Esperado</th><th>Obtenido</th></tr>
+<tr><td>1. Round-robin</td><td>2 pedidos por backend</td><td>2, 2, 2, 2</td></tr>
+<tr><td>2. Semáforo</td><td>8×200 a ~2 s, 8×503 a ~3 s, 8×200 a ~4 s; máx. 2</td><td>16×200 y 8×503 en esos tiempos; máx. 2</td></tr>
+<tr><td>3. Contador en el gateway</td><td>Monitor = 400; sin sincronizar &lt; 400</td><td>400 vs 372; bitácora 16/16 con 367 esperas</td></tr>
+<tr><td>4. Carrera aislada</td><td>synchronized y AtomicLong exactos</td><td>1.600.000 y 1.600.000; sin sincronizar 1.595.805</td></tr>
+<tr><td>5. Caída de srv3</td><td>srv3 fuera y vuelta</td><td>3, 3, 3 y luego 2, 2, 2, 2</td></tr>
+<tr><td>6. Espera en el monitor</td><td>200 al volver srv2; 503 a los 6 s sin backends</td><td>200 en 2,52 s; 503 en 6,00 s</td></tr>
+</table></div>
+
+<div class="caja ojo"><p class="caja-t">Un detalle del entorno que afectó los tiempos</p><p>Con Docker, un contenedor detenido pierde su nombre DNS y Java recuerda ese fallo 10 s por defecto. El chequeo de salud tardaba en ver volver a srv2 y la prueba 6 llegaba al límite. Se resolvió desactivando la caché de DNS negativa en <code>Gateway.main()</code>. No era un error de sincronización, pero muestra cómo el entorno afecta las esperas.</p></div>
+
+<h2>9. Cómo correrlo</h2>
+<pre class="codigo" data-lang="bash"><code>cd tp7/codigo
+docker compose build                       # Maven compila el gateway dentro de la imagen
+MODO=docker bash arrancar.sh
+MODO=docker bash demos.sh | tee resultados.txt
+# panel en http://localhost:8080/ mientras corre carga:
+docker compose exec gateway java -cp /app/gateway.jar tp7.cliente.Cliente http://localhost:8080/api/lento 40 30
+bash parar.sh</code></pre>
+<p>El código completo está en la carpeta del proyecto: <code>tp7/codigo/</code> (y <code>tp7/tp7-codigo.zip</code>).</p>
+
+<h2>Preguntas para defender el proyecto</h2>
+<div class="ejercicio"><p class="ej-t">¿Por qué no usar un único lock para todo el gateway?</p><details><summary>Ver resolución</summary><div class="sol"><p>Sería correcto pero serializaría pedidos que no comparten nada: un hilo contando métricas bloquearía a otro que elige backend. Cada recurso tiene su propio mecanismo y las zonas críticas son mínimas.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">¿Qué pasaría sin el finally en el release?</p><details><summary>Ver resolución</summary><div class="sol"><p>Si <code>reenviar</code> lanza una excepción (backend caído, timeout), el permiso no vuelve. Después de dos fallas, el backend queda con 0 permisos para siempre: inanición permanente de ese backend.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">¿Por qué Lock + dos Condition en la bitácora y no synchronized?</p><details><summary>Ver resolución</summary><div class="sol"><p>Con <code>synchronized</code> hay una sola cola de espera: un <code>notifyAll</code> despertaría productores y consumidores mezclados. Con dos <code>Condition</code>, cada <code>signal</code> despierta exactamente al tipo de hilo que puede avanzar. El costo: hay que hacer <code>unlock()</code> en un <code>finally</code> a mano.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">¿Las pruebas demuestran que es correcto?</p><details><summary>Ver resolución</summary><div class="sol"><p>No: aportan evidencia. No recorren todos los intercalados. Lo que muestran de forma repetible es la diferencia entre el código sincronizado (siempre exacto) y el que no (pierde actualizaciones en cada corrida). La corrección se argumenta con los invariantes y el análisis de Coffman.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="10"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. ¿Cuántos permisos tiene el semáforo de cada backend en el TP 7?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">1</button><button type="button" class="mc-op" data-i="1">2</button><button type="button" class="mc-op" data-i="2">4</button><button type="button" class="mc-op" data-i="3">100</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Semaphore(2, true): el true significa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Binario</button><button type="button" class="mc-op" data-i="1">Justo (FIFO)</button><button type="button" class="mc-op" data-i="2">Reentrante</button><button type="button" class="mc-op" data-i="3">Daemon</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. ¿Qué responde el gateway si no consigue permiso a los 3 s?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">429</button><button type="button" class="mc-op" data-i="1">503</button><button type="button" class="mc-op" data-i="2">200</button><button type="button" class="mc-op" data-i="3">Espera para siempre</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. ¿Dónde se hace el reenvío HTTP al backend?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Dentro del monitor</button><button type="button" class="mc-op" data-i="1">Fuera de toda zona crítica</button><button type="button" class="mc-op" data-i="2">Dentro del semáforo</button><button type="button" class="mc-op" data-i="3">En el hilo de bitácora</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. En la prueba 3, el contador sin sincronizar dio…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">400</button><button type="button" class="mc-op" data-i="1">372</button><button type="button" class="mc-op" data-i="2">432</button><button type="button" class="mc-op" data-i="3">0</button></div><p class="mc-ex" hidden>28 actualizaciones perdidas.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Carrera aislada: AtomicLong dio…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">1.595.805</button><button type="button" class="mc-op" data-i="1">1.600.000</button><button type="button" class="mc-op" data-i="2">Menos que synchronized</button><button type="button" class="mc-op" data-i="3">Variable</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. Con los 4 backends caídos y srv2 volviendo, el pedido respondió…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">503 a los 6 s</button><button type="button" class="mc-op" data-i="1">200 a los 2,52 s</button><button type="button" class="mc-op" data-i="2">200 inmediato</button><button type="button" class="mc-op" data-i="3">Nunca</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. ¿Para qué el Thread.yield() en incrementarSinSincronizar?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Para corregir la carrera</button><button type="button" class="mc-op" data-i="1">Para agrandar la ventana y que la carrera aparezca con pocos pedidos</button><button type="button" class="mc-op" data-i="2">Por rendimiento</button><button type="button" class="mc-op" data-i="3">Para liberar el monitor</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. ¿Qué problema de entorno afectó la prueba 6?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Falta de memoria</button><button type="button" class="mc-op" data-i="1">La caché DNS negativa de Java</button><button type="button" class="mc-op" data-i="2">Tomcat sin hilos</button><button type="button" class="mc-op" data-i="3">Python lento</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="2"><p class="mc-q">10. ¿Cuántos hilos de Tomcat como máximo (maxThreads)?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">2</button><button type="button" class="mc-op" data-i="1">16</button><button type="button" class="mc-op" data-i="2">100</button><button type="button" class="mc-op" data-i="3">Ilimitados</button></div><p class="mc-ex" hidden></p></div>
+<nav class="pie"><a class="ant" href="11-distribuidos-paralelos.html">← Algoritmos distribuidos y paralelos · Balanceo de carga</a><a href="index.html">Índice</a><a class="sig" href="13-tiempo-real.html">Sistemas de tiempo real y su control →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

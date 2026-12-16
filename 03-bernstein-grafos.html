@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bernstein, grafos de precedencia y cobegin · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad II · TP 2</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li class=actual><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">03 · Unidad II · TP 2</p>
+<h1>Bernstein, grafos de precedencia y cobegin</h1>
+<p class="bajada">Conjuntos R y W, las tres condiciones, grafos de precedencia, Pascal-FC y camino crítico. TP 2 resuelto.</p>
+
+<h2>1. Condiciones de Bernstein</h2>
+<p>Antes de programar hilos conviene saber <b>qué instrucciones pueden ejecutarse a la vez</b>. Para cada sentencia S se anotan dos conjuntos:</p>
+<ul><li><b>R(S)</b>: las variables que <b>lee</b> (en algunas diapositivas, I de input).</li>
+<li><b>W(S)</b>: las variables que <b>escribe</b> (O de output).</li></ul>
+<p>Si S hace <code>x = x + 1</code>, x está en ambos. Las constantes numéricas quedan afuera.</p>
+<p>Dos sentencias Si y Sj (Si antes que Sj en el código) pueden ejecutarse concurrentemente <b>solo si las tres intersecciones son vacías</b>:</p>
+<div class="tabla"><table>
+<tr><th>Conflicto</th><th>Prueba</th><th>Qué pasaría si se invierte el orden</th></tr>
+<tr><td><b>RAW · flujo</b> (dependencia verdadera)</td><td>W(Si) ∩ R(Sj) = ∅</td><td>Sj leería un dato antes de que Si lo produzca.</td></tr>
+<tr><td><b>WAR · antidependencia</b></td><td>R(Si) ∩ W(Sj) = ∅</td><td>Sj sobrescribiría un dato que Si todavía necesita leer.</td></tr>
+<tr><td><b>WAW · salida</b></td><td>W(Si) ∩ W(Sj) = ∅</td><td>Cambiaría cuál de las dos escrituras queda al final.</td></tr>
+</table></div>
+<p>Dos lecturas de la misma variable son compatibles (R ∩ R no importa).</p>
+
+<div class="caja ojo"><p class="caja-t">La independencia no es transitiva</p><p>S1 puede concurrir con S3, y S3 con S2, pero S1 debe preceder a S2. Bernstein detecta conflictos <b>directos</b>; además hay que seguir los <b>caminos</b> del grafo, porque una dependencia indirecta también impone orden. La relación «puede concurrir» es simétrica pero no transitiva.</p></div>
+
+<h2>2. Grafos de precedencia</h2>
+<p>Cada nodo es una operación. Una flecha A → B indica que B necesita que A termine. Una <b>unión</b> (nodo con varias flechas que llegan) espera a todas.</p>
+<ul>
+<li>Empezá por los nodos sin predecesores. Al terminar uno, quitá sus flechas de salida. Cualquier nodo sin requisitos pendientes puede avanzar.</li>
+<li>Si quedan nodos y ninguno puede arrancar, hay un <b>ciclo</b>: el grafo no es una precedencia válida.</li>
+<li>Cada <b>orden topológico</b> del grafo es una ejecución secuencial válida. Contar órdenes topológicos mide cuánta concurrencia hay.</li>
+<li>Solo se dibujan las aristas directas; las transitivas (S1 → S4 si ya hay S1 → S2 → S4) se omiten.</li>
+</ul>
+
+<h2>3. Pascal-FC: cobegin / coend</h2>
+<p><code>cobegin … coend</code> lanza ramas concurrentes y <code>coend</code> espera a que <b>todas</b> terminen (es una barrera). <code>begin … end</code> agrupa una secuencia dentro de una rama. Con solo estas dos construcciones se pueden expresar los grafos <b>series-paralelo</b> (anidados). Para grafos que no lo son, hacen falta semáforos (figura b, abajo, y página 06).</p>
+
+<h2>4. TP 2 resuelto</h2>
+<div class="caja tp"><p class="caja-t">Consigna del TP 2 · Representación</p><p>1) Con las condiciones de Bernstein, construir el grafo de precedencia del código y determinar si hay concurrencia. 2) Escribir el pseudocódigo con cobegin/coend. 3) Escribir el pseudocódigo Pascal-FC de las figuras a) y b).</p></div>
+<pre class="codigo" data-lang="pascal-fc"><code>S1: cuad := x*x;
+S2: m1   := a*cuad;
+S3: m2   := b*x;
+S4: z    := m1 + m2;
+S5: y    := z + c;</code></pre>
+<div class="ejercicio"><p class="ej-t">Ejercicio 1 · Bernstein y grafo de precedencia (y = ax² + bx + c)</p><p>Se asume que a, b, c y x ya tienen valor y ninguna instrucción los modifica.</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>Paso 1. Conjuntos R y W</b></p>
+<div class="tabla"><table><tr><th>S</th><th>Instrucción</th><th>R (lee)</th><th>W (escribe)</th></tr>
+<tr><td>S1</td><td>cuad := x*x</td><td>{x}</td><td>{cuad}</td></tr>
+<tr><td>S2</td><td>m1 := a*cuad</td><td>{a, cuad}</td><td>{m1}</td></tr>
+<tr><td>S3</td><td>m2 := b*x</td><td>{b, x}</td><td>{m2}</td></tr>
+<tr><td>S4</td><td>z := m1 + m2</td><td>{m1, m2}</td><td>{z}</td></tr>
+<tr><td>S5</td><td>y := z + c</td><td>{z, c}</td><td>{y}</td></tr></table></div>
+<p><b>Paso 2. Clasificar los 10 pares</b></p>
+<ul>
+<li><b>Grupo A, conflicto directo (no cumplen):</b> S1→S2 por {cuad}; S2→S4 por {m1}; S3→S4 por {m2}; S4→S5 por {z}. Todos son de flujo (RAW).</li>
+<li><b>Grupo B, cumplen Bernstein:</b> S1 y S3 (ambas leen x, ninguna la escribe); S2 y S3.</li>
+<li><b>Grupo C, sin conflicto directo pero ordenados por un camino:</b> S1 y S4 (S1→S2→S4); S1 y S5; S2 y S5; S3 y S5.</li>
+</ul>
+<p><b>Paso 3. Grafo</b> (solo las 4 aristas del grupo A; cada una con la variable que la genera)</p>
+<svg class="grafo" viewBox="0 0 520 230" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="80.0" y1="60.0" x2="178.0" y2="60.0" class="arista" marker-end="url(#fl)"/>
+<text x="129.0" y="74.0" class="etq">cuad</text>
+<line x1="218.4" y1="67.8" x2="309.7" y2="106.4" class="arista" marker-end="url(#fl)"/>
+<text x="260.2" y="100.3" class="etq">m1</text>
+<line x1="149.2" y1="169.3" x2="308.9" y2="121.3" class="arista" marker-end="url(#fl)"/>
+<text x="231.9" y="158.9" class="etq">m2</text>
+<line x1="350.0" y1="115.0" x2="438.0" y2="115.0" class="arista" marker-end="url(#fl)"/>
+<text x="394.0" y="129.0" class="etq">z</text>
+<circle cx="60" cy="60" r="20" class="nodo hl"/>
+<text x="60" y="65" class="nt">S1</text>
+<circle cx="200" cy="60" r="20" class="nodo"/>
+<text x="200" y="65" class="nt">S2</text>
+<circle cx="130" cy="175" r="20" class="nodo hl"/>
+<text x="130" y="180" class="nt">S3</text>
+<circle cx="330" cy="115" r="20" class="nodo"/>
+<text x="330" y="120" class="nt">S4</text>
+<circle cx="460" cy="115" r="20" class="nodo"/>
+<text x="460" y="120" class="nt">S5</text>
+</svg>
+<p class="fig">S1 y S3 son inicios posibles. S4 es el punto de reunión.</p>
+<p><b>Conclusión:</b> sí hay concurrencia. Ramas concurrentes: S1;S2 por un lado y S3 por el otro. S4 espera a S2 y a S3; S5 es secuencial al final. Los órdenes completos posibles son tres: 1-2-3-4-5, 1-3-2-4-5 y 3-1-2-4-5.</p>
+<p><b>Comprobación numérica:</b> con x = 2, a = 3, b = 4, c = 5: cuad = 4, m1 = 12, m2 = 8, z = 20, y = 25 en los tres órdenes.</p>
+</div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 2 · Pseudocódigo con cobegin/coend</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="pascal-fc"><code>cobegin
+    m2 := b*x;              { S3 }
+    begin
+        cuad := x*x;        { S1 }
+        m1 := a*cuad        { S2 }
+    end
+coend;
+z := m1 + m2;               { S4 }
+y := z + c;                 { S5 }</code></pre>
+<ul><li><b>begin/end</b> obliga a S2 después de S1 dentro de su rama.</li>
+<li><b>cobegin</b> lanza las dos ramas sin fijar orden entre ellas (el orden en que se escriben no importa).</li>
+<li><b>coend</b> actúa como barrera: S4 empieza cuando terminaron S2 y S3, sus dos predecesoras.</li>
+<li>S5 va después de S4 porque necesita z.</li></ul>
+<p>Concurrente no significa simultáneo: el planificador puede intercalar o paralelizar y el resultado es el mismo.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 3a · Figura a): concurrencia anidada</p><svg class="grafo" viewBox="0 0 510 240" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="68.5" y1="122.3" x2="149.7" y2="88.5" class="arista" marker-end="url(#fl)"/>
+<line x1="68.5" y1="137.7" x2="209.7" y2="196.5" class="arista" marker-end="url(#fl)"/>
+<line x1="188.9" y1="73.5" x2="279.2" y2="42.2" class="arista" marker-end="url(#fl)"/>
+<line x1="188.7" y1="87.2" x2="279.5" y2="122.1" class="arista" marker-end="url(#fl)"/>
+<line x1="316.9" y1="45.7" x2="431.4" y2="118.2" class="arista" marker-end="url(#fl)"/>
+<line x1="320.0" y1="130.0" x2="428.0" y2="130.0" class="arista" marker-end="url(#fl)"/>
+<line x1="248.9" y1="198.5" x2="429.2" y2="137.1" class="arista" marker-end="url(#fl)"/>
+<circle cx="50" cy="130" r="20" class="nodo hl"/>
+<text x="50" y="135" class="nt">S1</text>
+<circle cx="170" cy="80" r="20" class="nodo"/>
+<text x="170" y="85" class="nt">S2</text>
+<circle cx="230" cy="205" r="20" class="nodo"/>
+<text x="230" y="210" class="nt">S5</text>
+<circle cx="300" cy="35" r="20" class="nodo"/>
+<text x="300" y="40" class="nt">S3</text>
+<circle cx="300" cy="130" r="20" class="nodo"/>
+<text x="300" y="135" class="nt">S4</text>
+<circle cx="450" cy="130" r="20" class="nodo"/>
+<text x="450" y="135" class="nt">S6</text>
+</svg><p class="fig">Figura a: S1 precede a S2 y S5; S2 precede a S3 y S4; S6 espera a S3, S4 y S5.</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="pascal-fc"><code>S1;
+cobegin
+    S5;
+    begin
+        S2;
+        cobegin
+            S3;
+            S4
+        coend
+    end
+coend;
+S6;</code></pre>
+<ul><li>El bloque externo separa S5 de la rama que empieza con S2; ambas salen de S1.</li>
+<li>El bloque interno abre S3 y S4 después de S2, y su coend espera a las dos.</li>
+<li>El coend externo espera a S5 y a la rama completa: S6 arranca cuando terminaron S3, S4 y S5.</li>
+<li>No se agregan restricciones de más: S5 no espera a S2 ni a sus sucesoras.</li></ul></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 3b · Figura b): no es series-paralelo</p><svg class="grafo" viewBox="0 0 530 240" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="62.0" y1="119.5" x2="131.3" y2="76.6" class="arista" marker-end="url(#fl)"/>
+<line x1="61.6" y1="141.1" x2="131.7" y2="187.8" class="arista" marker-end="url(#fl)"/>
+<line x1="170.0" y1="65.0" x2="238.0" y2="65.0" class="arista" marker-end="url(#fl)"/>
+<line x1="279.4" y1="60.0" x2="353.7" y2="40.6" class="arista" marker-end="url(#fl)"/>
+<line x1="274.8" y1="78.5" x2="358.8" y2="155.2" class="arista" marker-end="url(#fl)"/>
+<line x1="169.8" y1="197.4" x2="353.2" y2="172.9" class="arista" marker-end="url(#fl)"/>
+<line x1="391.9" y1="45.7" x2="466.4" y2="93.2" class="arista" marker-end="url(#fl)"/>
+<line x1="392.2" y1="159.8" x2="466.1" y2="116.2" class="arista" marker-end="url(#fl)"/>
+<circle cx="45" cy="130" r="20" class="nodo hl"/>
+<text x="45" y="135" class="nt">S1</text>
+<circle cx="150" cy="65" r="20" class="nodo"/>
+<text x="150" y="70" class="nt">S2</text>
+<circle cx="150" cy="200" r="20" class="nodo"/>
+<text x="150" y="205" class="nt">S3</text>
+<circle cx="260" cy="65" r="20" class="nodo"/>
+<text x="260" y="70" class="nt">S4</text>
+<circle cx="375" cy="35" r="20" class="nodo"/>
+<text x="375" y="40" class="nt">S5</text>
+<circle cx="375" cy="170" r="20" class="nodo"/>
+<text x="375" y="175" class="nt">S6</text>
+<circle cx="485" cy="105" r="20" class="nodo"/>
+<text x="485" y="110" class="nt">S7</text>
+</svg><p class="fig">Figura b: S3 precede a S6 pero <b>no</b> a S5.</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>El problema:</b> con solo cobegin/coend habría que poner un coend que reúna a S4 y S3 antes de abrir S5 y S6. Entonces S5 esperaría a S3 sin que el grafo lo pida, y se perdería concurrencia válida. Se resuelve con un semáforo inicializado en 0 que avisa que terminó S3.</p><pre class="codigo" data-lang="pascal-fc"><code>var s3listo: semaphore;
+initial(s3listo, 0);
+S1;
+cobegin
+    begin
+        S2;
+        S4;
+        cobegin
+            S5;
+            begin
+                wait(s3listo);
+                S6
+            end
+        coend
+    end;
+    begin
+        S3;
+        signal(s3listo)
+    end
+coend;
+S7;</code></pre>
+<ul><li><b>S5</b> está en la rama de S4 y no toca el semáforo: depende solo de S4.</li>
+<li><b>S6</b> va después de S4 y además hace <code>wait(s3listo)</code>: no empieza hasta que la otra rama ejecutó S3 y <code>signal</code>.</li>
+<li><b>Valor inicial 0:</b> el wait bloquea si S3 no terminó; si ya terminó, pasa sin demora (el permiso quedó guardado).</li>
+<li><b>S7:</b> el coend externo espera a las dos ramas.</li>
+<li><b>Prueba:</b> el orden S1, S2, S4, S5, S3, S6, S7 (S5 antes que S3) es válido en el grafo y esta solución lo admite. Con una barrera común sería imposible.</li></ul></div></details></div>
+
+<h2>5. Camino crítico y tiempo ideal</h2>
+<p>Si cada operación tiene una duración, el tiempo mínimo con recursos ilimitados es la longitud del <b>camino crítico</b> (el camino más largo del grafo).</p>
+<p>Ejemplo del resumen: S1..S5 duran 2, 3, 4, 1 y 1 ms. En serie: 11 ms. Rama S1–S2: 5 ms; rama S3: 4 ms. Camino crítico S1→S2→S4→S5 = 2+3+1+1 = <b>7 ms</b> (sin contar el costo de coordinar). Speedup ideal = 11/7 ≈ 1,57.</p>
+
+<h2>Ejercicios extra</h2>
+<div class="ejercicio"><p class="ej-t">Extra 3.1 · Detectar los tres tipos de conflicto</p><pre class=codigo><code>S1: a := b + c
+S2: b := a * 2
+S3: a := d - 1
+S4: e := b + d</code></pre><p>Para cada par, indicá si cumple Bernstein y qué conflicto aparece.</p><details><summary>Ver resolución</summary><div class="sol"><div class=tabla><table><tr><th>S</th><th>R</th><th>W</th></tr><tr><td>S1</td><td>{b,c}</td><td>{a}</td></tr><tr><td>S2</td><td>{a}</td><td>{b}</td></tr><tr><td>S3</td><td>{d}</td><td>{a}</td></tr><tr><td>S4</td><td>{b,d}</td><td>{e}</td></tr></table></div>
+<ul><li>S1-S2: RAW (a) y WAR (b). No.</li><li>S1-S3: WAW (a). No.</li><li>S1-S4: R(S1)∩W(S4)=∅, W(S1)∩R(S4)=∅, W∩W=∅. <b>Sí</b>.</li>
+<li>S2-S3: WAR (S2 lee a, S3 escribe a). No.</li><li>S2-S4: RAW (b). No.</li><li>S3-S4: <b>Sí</b> (S3 escribe a, S4 lee b y d).</li></ul>
+<p>Grafo: S1→S2, S1→S3, S2→S3, S2→S4. S3 y S4 pueden ir en paralelo después de S2.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Extra 3.2 · Contar órdenes topológicos</p><p>¿Cuántos órdenes válidos tienen la figura a y la figura b?</p><details><summary>Ver resolución</summary><div class="sol"><p><b>Figura a: 8.</b> Después de S1 quedan S2, S3, S4 (S3 y S4 después de S2) y S5 libre. Órdenes de {S2,S3,S4}: S2 primero y luego S3/S4 en 2 órdenes; S5 se puede insertar en 4 posiciones entre/alrededor de esos 3 → 2 × 4 = 8.</p>
+<p><b>Figura b: 7.</b> Coincide con lo que encontró el TP 4: 3, 8 y 7 órdenes para polinomio, figura a y figura b, y las 100 corridas Java observaron exactamente esas cantidades.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="12"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. La condición de flujo (RAW) entre Si y Sj es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">R(Si) ∩ W(Sj) = ∅</button><button type="button" class="mc-op" data-i="1">W(Si) ∩ R(Sj) = ∅</button><button type="button" class="mc-op" data-i="2">W(Si) ∩ W(Sj) = ∅</button><button type="button" class="mc-op" data-i="3">R(Si) ∩ R(Sj) = ∅</button></div><p class="mc-ex" hidden>Sj no debe leer lo que Si escribe.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Dos sentencias que solo leen la misma variable…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Violan antidependencia</button><button type="button" class="mc-op" data-i="1">Son compatibles</button><button type="button" class="mc-op" data-i="2">Violan la condición de salida</button><button type="button" class="mc-op" data-i="3">Necesitan un mutex</button></div><p class="mc-ex" hidden>R ∩ R no importa.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">3. En el polinomio del TP 2, ¿por qué S2 espera a S1?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">W(S1) ∩ R(S2) = {cuad}</button><button type="button" class="mc-op" data-i="1">Ambas leen x</button><button type="button" class="mc-op" data-i="2">W(S1) ∩ W(S2) = {m1}</button><button type="button" class="mc-op" data-i="3">No espera</button></div><p class="mc-ex" hidden>S2 usa el cuadrado que calcula S1.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. ¿Qué pares del polinomio cumplen Bernstein?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">S1-S2 y S4-S5</button><button type="button" class="mc-op" data-i="1">S1-S3 y S2-S3</button><button type="button" class="mc-op" data-i="2">S1-S4 y S3-S5</button><button type="button" class="mc-op" data-i="3">Todos</button></div><p class="mc-ex" hidden>S1-S4 cumple directamente pero hay camino S1→S2→S4.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. ¿Cuántos órdenes completos válidos tiene el polinomio?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">1</button><button type="button" class="mc-op" data-i="1">3</button><button type="button" class="mc-op" data-i="2">5</button><button type="button" class="mc-op" data-i="3">8</button></div><p class="mc-ex" hidden>1-2-3-4-5, 1-3-2-4-5 y 3-1-2-4-5.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. La independencia entre sentencias es transitiva.</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Verdadero</button><button type="button" class="mc-op" data-i="1">Falso</button></div><p class="mc-ex" hidden>S1∥S3 y S3∥S2, pero S1 debe preceder a S2.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. En Pascal-FC, coend…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Lanza las ramas</button><button type="button" class="mc-op" data-i="1">Espera a que terminen todas las ramas</button><button type="button" class="mc-op" data-i="2">Libera un semáforo</button><button type="button" class="mc-op" data-i="3">Termina el programa</button></div><p class="mc-ex" hidden>Actúa como barrera.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. ¿Por qué la figura b no se escribe solo con cobegin/coend?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Tiene un ciclo</button><button type="button" class="mc-op" data-i="1">No es series-paralelo: S3 precede a S6 pero no a S5</button><button type="button" class="mc-op" data-i="2">Tiene 7 nodos</button><button type="button" class="mc-op" data-i="3">S1 no tiene sucesores</button></div><p class="mc-ex" hidden>Una barrera común haría esperar a S5 de más.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">9. En la figura b, s3listo se inicializa en…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">0</button><button type="button" class="mc-op" data-i="1">1</button><button type="button" class="mc-op" data-i="2">2</button><button type="button" class="mc-op" data-i="3">7</button></div><p class="mc-ex" hidden>Para que S6 bloquee si S3 todavía no terminó.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. Duraciones 2, 3, 4, 1, 1 ms para S1..S5: el tiempo mínimo ideal es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">11 ms</button><button type="button" class="mc-op" data-i="1">7 ms</button><button type="button" class="mc-op" data-i="2">5 ms</button><button type="button" class="mc-op" data-i="3">9 ms</button></div><p class="mc-ex" hidden>Camino crítico S1→S2→S4→S5.</p></div>
+<div class="mc" data-c="2"><p class="mc-q">11. S1: a := b+c; S3: a := d−1. ¿Qué conflicto tienen?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">RAW</button><button type="button" class="mc-op" data-i="1">WAR</button><button type="button" class="mc-op" data-i="2">WAW</button><button type="button" class="mc-op" data-i="3">Ninguno</button></div><p class="mc-ex" hidden>Ambas escriben a.</p></div>
+<div class="mc" data-c="2"><p class="mc-q">12. ¿Cuántos órdenes topológicos tiene la figura a?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">6</button><button type="button" class="mc-op" data-i="1">7</button><button type="button" class="mc-op" data-i="2">8</button><button type="button" class="mc-op" data-i="3">12</button></div><p class="mc-ex" hidden>Coincide con lo observado en el TP 4.</p></div>
+<nav class="pie"><a class="ant" href="02-especificacion.html">← Especificación de sistemas concurrentes</a><a href="index.html">Índice</a><a class="sig" href="04-hebras.html">Procesos, hebras y planificación →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Procesos, hebras y planificación · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad III · TP 3</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li class=actual><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">04 · Unidad III · TP 3</p>
+<h1>Procesos, hebras y planificación</h1>
+<p class="bajada">Programa, proceso e hilo, estados, planificador, Thread vs Runnable, start, run y join. TP 3 resuelto.</p>
+
+<h2>1. Programa, proceso, hebra</h2>
+<div class="tabla"><table>
+<tr><th>Concepto</th><th>Qué representa</th></tr>
+<tr><td><b>Programa</b></td><td>Código e instrucciones almacenadas. Descripción estática.</td></tr>
+<tr><td><b>Proceso</b></td><td>Instancia en ejecución con su propio espacio de direcciones y recursos asignados (archivos, sockets). Procesos distintos no comparten memoria salvo que lo pidan.</td></tr>
+<tr><td><b>Hebra / hilo / thread</b></td><td>Flujo de ejecución dentro de un proceso. Tiene su propio contador de programa, registros y pila. Comparte con los otros hilos del proceso el código, el heap y los recursos.</td></tr>
+<tr><td><b>Estado</b></td><td>Datos en un instante y posición en la que debe continuar cada flujo de control.</td></tr>
+</table></div>
+<p>En un proceso multihilo, mientras un hilo espera E/S, otro puede avanzar. Pero si todos compiten por el mismo bloqueo, agregar hilos puede <b>aumentar</b> la demora.</p>
+
+<h2>2. Estados y planificación</h2>
+<p>Una hebra creada pasa a <b>lista</b>. El planificador la elige y queda <b>en ejecución</b>. Si espera un recurso (E/S, lock, semáforo), queda <b>bloqueada</b>; cuando el recurso la habilita, vuelve a <b>lista</b> a competir por CPU. Al terminar <code>run()</code>, <b>finaliza</b>. El <b>cambio de contexto</b> guarda el estado de un flujo y restaura el de otro.</p>
+<svg class="grafo" viewBox="0 0 560 170" xmlns="http://www.w3.org/2000/svg"><defs><marker id="f4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<rect x="10" y="60" width="80" height="36" rx="8" class="nodo"/><text x="50" y="83" class="nt">Nueva</text>
+<rect x="140" y="60" width="80" height="36" rx="8" class="nodo"/><text x="180" y="83" class="nt">Lista</text>
+<rect x="290" y="60" width="110" height="36" rx="8" class="nodo hl"/><text x="345" y="83" class="nt">Ejecución</text>
+<rect x="460" y="60" width="90" height="36" rx="8" class="nodo"/><text x="505" y="83" class="nt">Terminada</text>
+<rect x="215" y="128" width="110" height="34" rx="8" class="nodo"/><text x="270" y="150" class="nt">Bloqueada</text>
+<line x1="90" y1="78" x2="138" y2="78" class="arista" marker-end="url(#f4)"/><text x="114" y="52" class="etq">start()</text>
+<line x1="220" y1="70" x2="288" y2="70" class="arista" marker-end="url(#f4)"/><text x="254" y="62" class="etq">elegida</text>
+<line x1="290" y1="88" x2="222" y2="88" class="arista" marker-end="url(#f4)"/><text x="256" y="104" class="etq">expropiada</text>
+<line x1="400" y1="78" x2="458" y2="78" class="arista" marker-end="url(#f4)"/><text x="430" y="52" class="etq">fin run()</text>
+<line x1="330" y1="97" x2="300" y2="127" class="arista" marker-end="url(#f4)"/><text x="345" y="118" class="etq">espera</text>
+<line x1="232" y1="127" x2="196" y2="98" class="arista" marker-end="url(#f4)"/><text x="160" y="125" class="etq">habilitada</text>
+</svg>
+<p>En modelos de <b>dos niveles</b>, el SO asigna procesadores a las entidades que conoce y una biblioteca reparte ese tiempo entre sus hebras de usuario. Con <b>un hilo de núcleo por hebra</b> (Java en Linux, .NET), el SO las planifica directamente. Los <b>hilos virtuales</b> de Java 21+ vuelven a un modelo M:N.</p>
+
+<h2>3. Dos formas de crear hilos en Java</h2>
+<div class="dos"><div><pre class="codigo" data-lang="java"><code>class Hilo extends Thread {
+  public void run() {
+    System.out.println(&quot;A&quot;);
+  }
+}
+// Al iniciar:
+new Hilo().start();</code></pre></div><div><pre class="codigo" data-lang="java"><code>class Tarea implements Runnable {
+  public void run() {
+    System.out.println(&quot;B&quot;);
+  }
+}
+// Al iniciar:
+new Thread(new Tarea()).start();
+// o con lambda:
+new Thread(() -&gt; System.out.println(&quot;B&quot;)).start();</code></pre></div></div>
+<ul>
+<li><b><code>start()</code></b> crea un hilo nuevo y la JVM ejecuta su <code>run()</code>. Llamar a <code>run()</code> directamente es una llamada común en el hilo actual: <b>no hay concurrencia</b>.</li>
+<li>Un objeto <code>Thread</code> se inicia <b>una sola vez</b>; un segundo <code>start()</code> lanza <code>IllegalThreadStateException</code>.</li>
+<li><b><code>join()</code></b> espera a que termine la hebra elegida.</li>
+<li><b><code>sleep()</code></b> pausa al que llama y <b>conserva</b> los monitores que posea (a diferencia de <code>wait()</code>, que los libera).</li>
+<li>La JVM termina cuando terminan todos los hilos <b>no daemon</b>. Un hilo daemon (de fondo) no la mantiene viva.</li>
+</ul>
+
+<div class="caja add"><p class="caja-t">Equivalentes en otros lenguajes</p><p><b>.NET:</b> <code>new Thread(Metodo).Start()</code> y <code>Join()</code>; el proceso puede terminar cuando solo quedan hilos background. <b>Python:</b> <code>threading.Thread(target=f).start()</code> y <code>join()</code>; por el GIL, los hilos de CPython intercalan bytecode (concurrencia) pero no ejecutan Python puro en paralelo: para paralelismo de CPU se usa <code>multiprocessing</code>. <b>Pascal-FC:</b> <code>process</code> y <code>cobegin … coend</code> (página 03).</p></div>
+<h2>4. TP 3 resuelto</h2>
+<div class="caja tp"><p class="caja-t">Consigna del TP 3 · Programación de hebras en Java</p><p>1) Ejecutar los ejemplos <code>ThreadConHerencia</code> y <code>ThreadConRunnable</code> del libro y adjuntar captura. 2) Comparar los dos métodos y explicar cuál conviene y por qué.</p></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 1 · Ejecutar los dos ejemplos</p><pre class="codigo" data-lang="java"><code>public class ThreadConHerencia extends Thread {
+    private final String palabra;
+    public ThreadConHerencia(String palabra) { this.palabra = palabra; }
+
+    @Override
+    public void run() {
+        for (int i = 0; i &lt; 10; i++) {
+            System.out.println(palabra);
+        }
+    }
+
+    public static void main(String[] args) {
+        Thread a = new ThreadConHerencia(&quot;hiloUno&quot;);
+        Thread b = new ThreadConHerencia(&quot;hiloDos&quot;);
+        a.start();
+        b.start();
+        System.out.println(&quot;Fin del hilo principal&quot;);
+    }
+}</code></pre><pre class="codigo" data-lang="java"><code>public class ThreadConRunnable implements Runnable {
+    private final String palabra;
+    public ThreadConRunnable(String palabra) { this.palabra = palabra; }
+
+    @Override
+    public void run() {
+        for (int i = 0; i &lt; 10; i++) {
+            System.out.println(palabra);
+        }
+    }
+
+    public static void main(String[] args) {
+        ThreadConRunnable a = new ThreadConRunnable(&quot;hiloUno&quot;);
+        ThreadConRunnable b = new ThreadConRunnable(&quot;hiloDos&quot;);
+        Thread t1 = new Thread(a);
+        Thread t2 = new Thread(b);
+        t1.start();
+        t2.start();
+        System.out.println(&quot;Fin del hilo principal&quot;);
+    }
+}</code></pre><pre class="codigo" data-lang="bash"><code>javac -encoding UTF-8 -Xlint:all -d clases codigo/*.java
+java -cp clases ThreadConHerencia | tee herencia.txt; echo &quot;Salida: ${PIPESTATUS[0]}&quot;
+grep -cx hiloUno herencia.txt; grep -cx hiloDos herencia.txt
+# variación del orden en 20 corridas:
+for i in $(seq 20); do java -cp clases ThreadConRunnable | tr &#x27;\n&#x27; &#x27; &#x27;; echo; done | sort -u | wc -l</code></pre><details><summary>Ver resolución</summary><div class="sol">
+<p><b>Resultados (Ubuntu 26.04, OpenJDK 26):</b></p>
+<ul>
+<li>Compilación sin advertencias aun con <code>-Xlint:all</code>.</li>
+<li>Ambos programas: exactamente <b>10 «hiloUno» y 10 «hiloDos»</b> y un solo «Fin del hilo principal», código de salida 0.</li>
+<li><b>Herencia:</b> el mensaje del principal salió <b>primero</b>, y después tandas alternadas (4, 2, 1, 5, 5, 3).</li>
+<li><b>Runnable:</b> hiloUno imprimió 4 veces <b>antes</b> del mensaje del principal. Su posición no está garantizada.</li>
+<li><b>20 corridas → 14 órdenes distintos.</b></li>
+</ul>
+<p><b>Interpretación:</b></p>
+<ul>
+<li>El orden lo decide el planificador. Que <code>a</code> se inicie antes que <code>b</code> no garantiza que «hiloUno» salga primero.</li>
+<li>El principal <b>no espera</b>: imprime después de los dos <code>start()</code> sin esperar a que terminen.</li>
+<li>El programa <b>no termina con main</b>: los hilos son no daemon y la JVM sigue viva hasta que terminan.</li>
+<li>Para anunciar el final real: <code>a.join(); b.join();</code> antes de imprimir (atendiendo <code>InterruptedException</code>).</li>
+<li>Las pruebas confirman cantidades y variación, pero no recorren todas las planificaciones ni prueban paralelismo físico.</li>
+</ul></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 2 · ¿Cuál conviene?</p><details><summary>Ver resolución</summary><div class="sol">
+<div class="tabla"><table><tr><th>Criterio</th><th>Heredar de Thread</th><th>Implementar Runnable</th></tr>
+<tr><td>Relación tarea-hilo</td><td>La tarea y el hilo son la misma clase.</td><td>La tarea está separada del hilo que la corre.</td></tr>
+<tr><td>Herencia</td><td>La superclase queda fijada en Thread.</td><td>La clase puede extender otra.</td></tr>
+<tr><td>Arranque</td><td><code>start()</code> sobre la subclase.</td><td>Se crea un Thread con la tarea y se llama a su <code>start()</code>.</td></tr>
+<tr><td>Reutilización</td><td>Cada ejecución requiere un nuevo Thread.</td><td>La tarea puede asociarse a hilos nuevos o a un pool (<code>ExecutorService</code>).</td></tr>
+<tr><td>Cuándo</td><td>Para especializar el comportamiento del propio Thread.</td><td>Para definir una tarea independiente.</td></tr></table></div>
+<p><b>Respuesta:</b> conviene <b>Runnable</b>, porque (1) separa la tarea del mecanismo que la ejecuta, (2) deja libre la herencia y (3) facilita reutilizar la lógica con otros hilos o con un pool. Ninguno de los dos asegura más velocidad, un orden determinado ni ausencia de problemas de concurrencia. Si varios hilos comparten un Runnable con estado mutable, hay que sincronizarlo; en estos ejemplos no hace falta porque <code>palabra</code> es inmutable e <code>i</code> es local.</p></div></details></div>
+<h2>Ejercicios extra</h2>
+<div class="ejercicio"><p class="ej-t">Extra 4.1 · Que «Fin» salga siempre último</p><p>Modificá el <code>main</code> de <code>ThreadConRunnable</code> para que el mensaje final salga siempre después de las 20 palabras.</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="java"><code>public static void main(String[] args) throws InterruptedException {
+    Thread t1 = new Thread(new ThreadConRunnable(&quot;hiloUno&quot;));
+    Thread t2 = new Thread(new ThreadConRunnable(&quot;hiloDos&quot;));
+    t1.start();
+    t2.start();          // primero se inician AMBOS (si no, se pierde la concurrencia)
+    t1.join();
+    t2.join();
+    System.out.println(&quot;Fin del hilo principal&quot;);
+}</code></pre><p>Error típico: <code>t1.start(); t1.join(); t2.start();</code> funciona, pero serializa los hilos.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Extra 4.2 · run() en vez de start()</p><p>¿Qué imprime si en el main se reemplaza <code>a.start(); b.start();</code> por <code>a.run(); b.run();</code>?</p><details><summary>Ver resolución</summary><div class="sol"><p>Siempre lo mismo: 10 «hiloUno», luego 10 «hiloDos» y al final «Fin del hilo principal». Todo corre en el hilo main, secuencialmente. No se crearon hilos.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Extra 4.3 · sleep vs wait</p><p>Un hilo dentro de un bloque <code>synchronized(o)</code> llama a <code>Thread.sleep(1000)</code>. ¿Pueden otros hilos entrar a <code>synchronized(o)</code> mientras tanto? ¿Y si llamara a <code>o.wait(1000)</code>?</p><details><summary>Ver resolución</summary><div class="sol"><p>Con <code>sleep</code>, <b>no</b>: conserva el monitor de <code>o</code>. Con <code>o.wait(1000)</code>, <b>sí</b>: wait libera el monitor y lo recupera antes de volver. Por eso nunca se duerme con un lock tomado salvo que sea a propósito.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="10"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. ¿Qué comparten los hilos de un mismo proceso?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Pila y registros</button><button type="button" class="mc-op" data-i="1">Código, heap y recursos</button><button type="button" class="mc-op" data-i="2">Contador de programa</button><button type="button" class="mc-op" data-i="3">Nada</button></div><p class="mc-ex" hidden>Cada hilo tiene su pila, registros y PC propios.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Llamar a t.run() directamente…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Crea un hilo nuevo</button><button type="button" class="mc-op" data-i="1">Ejecuta run() en el hilo actual, sin concurrencia</button><button type="button" class="mc-op" data-i="2">Lanza excepción</button><button type="button" class="mc-op" data-i="3">Equivale a start()</button></div><p class="mc-ex" hidden>start() es lo que crea el hilo.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. Llamar dos veces a start() sobre el mismo Thread…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Reinicia el hilo</button><button type="button" class="mc-op" data-i="1">Lanza IllegalThreadStateException</button><button type="button" class="mc-op" data-i="2">Crea dos hilos</button><button type="button" class="mc-op" data-i="3">Se ignora</button></div><p class="mc-ex" hidden>Un Thread se inicia una sola vez.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. ¿Por qué «Fin del hilo principal» puede salir primero?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Porque main tiene más prioridad</button><button type="button" class="mc-op" data-i="1">Porque main no espera a los hilos (no hay join)</button><button type="button" class="mc-op" data-i="2">Por un error de println</button><button type="button" class="mc-op" data-i="3">Nunca sale primero</button></div><p class="mc-ex" hidden>El orden lo decide el planificador.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. Thread.sleep() dentro de synchronized…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Libera el monitor</button><button type="button" class="mc-op" data-i="1">Conserva el monitor</button><button type="button" class="mc-op" data-i="2">Lanza excepción</button><button type="button" class="mc-op" data-i="3">Termina el hilo</button></div><p class="mc-ex" hidden>wait() sí lo libera.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. La JVM termina cuando…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Termina main</button><button type="button" class="mc-op" data-i="1">Terminan todos los hilos no daemon</button><button type="button" class="mc-op" data-i="2">Terminan todos los hilos daemon</button><button type="button" class="mc-op" data-i="3">Se llama a join</button></div><p class="mc-ex" hidden>Los daemon no la mantienen viva.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. Ventaja principal de Runnable sobre extends Thread:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Es más rápido</button><button type="button" class="mc-op" data-i="1">Separa la tarea del hilo y deja libre la herencia</button><button type="button" class="mc-op" data-i="2">Garantiza el orden</button><button type="button" class="mc-op" data-i="3">Evita carreras</button></div><p class="mc-ex" hidden>Ninguno asegura velocidad ni orden.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. Un hilo bloqueado esperando un semáforo, al ser habilitado pasa a…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Ejecución directamente</button><button type="button" class="mc-op" data-i="1">Lista</button><button type="button" class="mc-op" data-i="2">Terminada</button><button type="button" class="mc-op" data-i="3">Nueva</button></div><p class="mc-ex" hidden>Vuelve a competir por CPU.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. En CPython, varios hilos que hacen cálculo puro…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Corren en paralelo</button><button type="button" class="mc-op" data-i="1">Se intercalan por el GIL</button><button type="button" class="mc-op" data-i="2">No se pueden crear</button><button type="button" class="mc-op" data-i="3">Usan un proceso cada uno</button></div><p class="mc-ex" hidden>Para paralelismo de CPU se usa multiprocessing.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. Para que el mensaje final salga último y los hilos sigan concurrentes:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">t1.start(); t1.join(); t2.start(); t2.join()</button><button type="button" class="mc-op" data-i="1">t1.start(); t2.start(); t1.join(); t2.join()</button><button type="button" class="mc-op" data-i="2">t1.run(); t2.run()</button><button type="button" class="mc-op" data-i="3">Thread.sleep(1000)</button></div><p class="mc-ex" hidden>La primera opción serializa los hilos.</p></div>
+<nav class="pie"><a class="ant" href="03-bernstein-grafos.html">← Bernstein, grafos de precedencia y cobegin</a><a href="index.html">Índice</a><a class="sig" href="05-bajo-nivel.html">Exclusión mutua de bajo nivel →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

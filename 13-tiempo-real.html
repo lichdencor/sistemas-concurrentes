@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sistemas de tiempo real y su control · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad V · TP 6</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li class=actual><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">13 · Unidad V · TP 6</p>
+<h1>Sistemas de tiempo real y su control</h1>
+<p class="bajada">Plazos estrictos, firmes y flexibles, tiempos de respuesta, planificación RM y EDF, inversión de prioridad, fallos. TP 6 resuelto.</p>
+
+<h2>1. Qué es un sistema de tiempo real</h2>
+<p>Un sistema de tiempo real (STR) interactúa con su entorno y su respuesta es correcta solo si <b>cumple la función pedida y llega dentro del plazo</b> que exige esa función. Tiempo real no significa "rápido": significa <b>predecible</b>. Una heladera tiene plazos de minutos y es tiempo real; un servidor web muy rápido sin garantías no lo es.</p>
+<div class="tabla"><table>
+<tr><th>Tipo de plazo</th><th>Consecuencia de llegar tarde</th><th>Ejemplo</th></tr>
+<tr><td><b>Estricto (hard)</b></td><td>Cada plazo es obligatorio; una sola demora viola un requisito crítico.</td><td>Control de frenado ABS; tiempos de despeje de un semáforo.</td></tr>
+<tr><td><b>Firme (firm)</b></td><td>Se toleran pérdidas ocasionales, pero el resultado tardío no tiene valor.</td><td>Una trama de audio que llega después de su reproducción.</td></tr>
+<tr><td><b>Flexible (soft)</b></td><td>Tolera atrasos; la utilidad disminuye con la demora.</td><td>La fluidez global de una llamada; el tiempo de espera de un ascensor.</td></tr>
+</table></div>
+<p><b>La clasificación se aplica a la función, no al aparato:</b> el control de movimiento y el indicador de piso del mismo ascensor tienen exigencias distintas. El <b>determinismo temporal</b> exige acotar la respuesta en las condiciones previstas, incluido el peor caso.</p>
+
+<h2>2. Activación, ejecución y plazo</h2>
+<ul>
+<li><b>Periódica:</b> se activa cada período T (muestreo de sensores del ABS).</li>
+<li><b>Aperiódica:</b> ante eventos sin período fijo.</li>
+<li><b>Esporádica:</b> aperiódica con separación mínima conocida entre activaciones (botón del peatón con antirrebote).</li>
+<li>Un sistema <b>dirigido por tiempo</b> actúa en instantes programados; uno <b>dirigido por eventos</b> reacciona ante cambios.</li>
+</ul>
+<svg class="grafo" viewBox="0 0 560 150" xmlns="http://www.w3.org/2000/svg">
+<line x1="30" y1="100" x2="540" y2="100" class="arista"/>
+<rect x="95" y="60" width="110" height="30" class="nodo"/><text x="150.0" y="80" class="nt">espera</text>
+<rect x="205" y="60" width="275" height="30" class="nodo hl"/><text x="342.5" y="80" class="nt">ejecución (5 ms)</text>
+<rect x="480" y="60" width="55" height="30" class="nodo rec"/><text x="507.5" y="80" class="nt">margen</text>
+<line x1="95" y1="95" x2="95" y2="105" class="arista"/><text x="95" y="122" class="txt" text-anchor="middle">10 ms</text><text x="95" y="45" class="etq">activación</text><line x1="205" y1="95" x2="205" y2="105" class="arista"/><text x="205" y="122" class="txt" text-anchor="middle">12 ms</text><text x="205" y="45" class="etq">inicio</text><line x1="480" y1="95" x2="480" y2="105" class="arista"/><text x="480" y="122" class="txt" text-anchor="middle">17 ms</text><text x="480" y="45" class="etq">fin</text><line x1="535" y1="95" x2="535" y2="105" class="arista"/><text x="535" y="122" class="txt" text-anchor="middle">18 ms</text><text x="535" y="45" class="etq">plazo</text>
+<text x="280" y="142" class="txt" text-anchor="middle">tiempo de respuesta = 17 − 10 = 7 ms ≤ plazo relativo 8 ms</text>
+</svg>
+<div class="tabla"><table>
+<tr><th>Magnitud</th><th>Cálculo</th><th>Resultado</th></tr>
+<tr><td>Plazo absoluto</td><td>activación + plazo relativo</td><td>10 + 8 = 18 ms</td></tr>
+<tr><td>Tiempo de ejecución</td><td>fin − inicio (sin interrupciones)</td><td>17 − 12 = 5 ms</td></tr>
+<tr><td>Tiempo de respuesta</td><td>fin − activación</td><td>17 − 10 = 7 ms</td></tr>
+<tr><td>Margen (holgura)</td><td>plazo absoluto − fin</td><td>18 − 17 = 1 ms</td></tr>
+</table></div>
+<p>Si empezara a los 14 ms con los mismos 5 ms, terminaría a los 19: perdería el plazo por 1 ms. El tiempo de respuesta incluye esperas e interrupciones.</p>
+
+<h2>3. Ingeniería de software de tiempo real</h2>
+<ol>
+<li><b>Especificar:</b> estímulos, tareas, entradas, salidas y plazos. Para cada tarea: activación, prioridad, datos compartidos y condiciones de error. (En un cruce, una solicitud de paso y un cambio de fase son eventos distintos.)</li>
+<li><b>Diseñar y presupuestar tiempos:</b> separar tareas, definir precedencias, elegir comunicación. Acotar cómputo en el peor caso (<b>WCET</b>), bloqueos, interrupciones, E/S y actuación. En el camino crítico se acumulan las demoras dependientes.</li>
+<li><b>Verificar planificabilidad:</b> ¿todas las tareas cumplen sus plazos con la carga prevista? Si no, revisar bloqueos, algoritmos, recursos y planificación. Probar límites de carga y fallos.</li>
+</ol>
+<p>Un <b>sistema operativo de tiempo real</b> aporta temporizadores, planificación por prioridades con expropiación y respuestas acotadas. Una <b>respuesta garantizada</b> requiere justificar límites bajo una carga y fallos definidos; el <b>mejor esfuerzo</b> procura responder con lo disponible.</p>
+
+<div class="caja add"><p class="caja-t">Planificación: Rate Monotonic y EDF</p><p>El resumen pide «verificar planificabilidad» pero no da el método; estos son los dos clásicos para tareas periódicas independientes con plazo = período. Utilización: U = Σ Cᵢ/Tᵢ.</p>
+<ul><li><b>Rate Monotonic (RM)</b>, prioridades <b>fijas</b>: menor período → mayor prioridad. Condición suficiente (Liu y Layland): U ≤ n(2^(1/n) − 1). Para n = 1, 2, 3: 1; 0,828; 0,780; tiende a 0,693. Si falla, se aplica el <b>análisis de tiempo de respuesta</b>: Rᵢ = Cᵢ + Σ_{j más prioritaria} ⌈Rᵢ/Tⱼ⌉·Cⱼ, iterando hasta que se repita, y comprobar Rᵢ ≤ Tᵢ.</li>
+<li><b>EDF (Earliest Deadline First)</b>, prioridades <b>dinámicas</b>: se ejecuta la de plazo absoluto más cercano. Planificable si y solo si U ≤ 1.</li></ul></div>
+
+<h2>4. Qué puede demorar a una tarea prioritaria</h2>
+<p><b>Inversión de prioridad:</b> una tarea Alta espera un bloqueo retenido por una Baja, mientras una Media (que no usa el recurso) expropia a la Baja y retrasa indefinidamente a la Alta. Caso famoso: el Mars Pathfinder (1997) se reiniciaba por esto.</p>
+<ul>
+<li><b>Herencia de prioridad:</b> mientras la Baja retiene el recurso que la Alta necesita, hereda temporalmente la prioridad de la Alta, avanza y libera.</li>
+<li><b>Techo de prioridad</b> (agregado): cada recurso tiene la prioridad de su usuario más prioritario; quien lo toma sube a ese techo. Acota el bloqueo a una sección crítica y además evita interbloqueos.</li>
+</ul>
+<p>En el ABS (TP 6): si una tarea de diagnóstico retiene el bus CAN o la bomba, puede retrasar al lazo de control: es inversión de prioridad.</p>
+
+<h2>5. Fallos, excepciones y disponibilidad</h2>
+<p>Una lectura inválida, un dispositivo que falla o una espera vencida requieren una salida definida: preservar un estado coherente, liberar recursos, avisar a las tareas dependientes y decidir si queda tiempo para recuperar.</p>
+<div class="tabla"><table>
+<tr><th>Estrategia</th><th>Respuesta ante el fallo</th><th>Ejemplo</th></tr>
+<tr><td><b>Fail-safe</b></td><td>Llevar el sistema a una condición segura y detener la operación afectada.</td><td>Semáforo en amarillo intermitente/todo rojo; ascensor con freno de emergencia.</td></tr>
+<tr><td><b>Fail-soft</b></td><td>Mantener funciones esenciales con pérdida controlada de prestaciones.</td><td>ABS se desactiva y queda el freno convencional con testigo encendido.</td></tr>
+<tr><td><b>Fail-operational</b></td><td>Conservar la función requerida ante el fallo previsto, por redundancia.</td><td>Dos balanceadores con VRRP (TP 5); aviónica triplicada.</td></tr>
+</table></div>
+<p><b>Watchdog:</b> temporizador que, si el software no lo "alimenta" a tiempo, fuerza un reinicio o el estado seguro.</p>
+<p><b>Fiabilidad:</b> probabilidad de operar sin fallas durante un intervalo. <b>MTTF</b>: tiempo medio hasta una falla; <b>MTTR</b>: tiempo medio de reparación. <b>Disponibilidad = MTTF / (MTTF + MTTR)</b>; con 99 h y 1 h: 99 %. La <b>seguridad</b> (safety) considera el daño que podría producir una falla.</p>
+
+<h2>6. TP 6 resuelto</h2>
+<div class="caja tp"><p class="caja-t">Consigna del TP 6 · Sistemas de tiempo real en la vida diaria</p><p>1) Elegir dos de: semáforos en una esquina, celular básico, ABS, GPS; describir cómo funciona, qué es concurrente y los riesgos de colisión u orden incorrecto. 2) Listar 5 sistemas de uso frecuente que sean STR. 3) Desarrollar dos de ellos con el mismo análisis.</p></div>
+<div class="ejercicio"><p class="ej-t">Actividad 1a · Semáforos en una esquina</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>Cómo funciona:</b> un controlador ejecuta una máquina de estados cíclica; cada fase habilita movimientos compatibles; el cambio pasa siempre por amarillo y <b>todo rojo</b> (despeje). Puede atender botones de peatones, detectores, prioridad de emergencias y coordinarse con vecinos (onda verde).</p>
+<p><b>Concurrente:</b> llegan vehículos y peatones; se leen pulsadores y sensores; se actualizan temporizadores; un monitor de conflictos vigila las salidas. Recurso compartido: la <b>zona de cruce</b>. Datos compartidos: fase vigente y solicitudes.</p>
+<p><b>Secuencia de cambio:</b> finalizar el permiso de A → transición y despeje → comprobar la condición de seguridad → habilitar B. Dos solicitudes simultáneas no deben producir dos habilitaciones incompatibles.</p>
+<p><b>Riesgos:</b> verdes en conflicto (violación de exclusión mutua → choque); orden incorrecto (habilitar B antes del despeje: aunque nunca haya dos verdes, sigue siendo incorrecto); leer un estado viejo y repetir o saltar una fase; carrera entre pedido peatonal y cambio de fase; <b>inanición</b> de la calle con poco tránsito o del peatón.</p>
+<p><b>Clasificación:</b> estricto en seguridad (exclusión y tiempos de despeje); flexible en la optimización del flujo. <b>Estado seguro:</b> ante dos verdes incompatibles, el monitor de conflictos pasa a amarillo intermitente / todo rojo.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Actividad 1b · ABS</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>Cómo funciona:</b> sensores de velocidad por rueda; la unidad de control calcula el deslizamiento, detecta tendencia al bloqueo y comanda las electroválvulas: mantener, liberar y reaplicar presión, varias veces por segundo.</p>
+<p><b>Concurrente:</b> adquisición de mediciones, cálculo del estado de cada rueda, decisión de control, comunicación con actuadores, diagnóstico. Algunas periódicas y otras por evento. Comparten mediciones (con su instante), estados del control y órdenes pendientes.</p>
+<p><b>Cadena de dependencia:</b> medición válida → cálculo → orden → actuación. Se puede adquirir una muestra nueva mientras se procesa la anterior si se preserva la identidad de cada muestra y se controla su antigüedad.</p>
+<div class="tabla"><table><tr><th>Momento</th><th>Condición a preservar</th></tr>
+<tr><td>Adquisición</td><td>La muestra tiene identidad e instante conocidos.</td></tr>
+<tr><td>Cálculo</td><td>Los datos son coherentes y suficientemente recientes.</td></tr>
+<tr><td>Actuación</td><td>La orden corresponde al ciclo válido y llega antes de su límite.</td></tr></table></div>
+<p><b>Riesgos:</b> mezclar mediciones de instantes distintos (carrera); aplicar una orden vieja después de una nueva (orden incorrecto); <b>inversión de prioridad</b> por un recurso compartido retenido por diagnóstico; respuesta tardía cuando el fenómeno físico ya cambió.</p>
+<p><b>Clasificación:</b> estricto. Velocidad promedio alta no asegura cumplir todos los plazos: hace falta análisis de peor caso. <b>Fail-soft:</b> ante falla, se desactiva y queda el frenado convencional con testigo.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Actividad 2 · Cinco sistemas de uso cotidiano</p><details><summary>Ver resolución</summary><div class="sol">
+<div class="tabla"><table><tr><th>Sistema</th><th>Función temporal</th><th>Efecto de una demora</th></tr>
+<tr><td>Llamada de voz</td><td>Capturar y reproducir audio con continuidad.</td><td>Pausas y menor calidad; una trama demasiado tardía pierde utilidad.</td></tr>
+<tr><td>Ascensor</td><td>Coordinar puertas, posición y movimiento.</td><td>Una señal de seguridad tardía puede permitir una transición indebida.</td></tr>
+<tr><td>Microondas</td><td>Responder al interbloqueo de puerta y al fin de cocción.</td><td>Una respuesta tardía del control de seguridad incumple su función.</td></tr>
+<tr><td>Heladera electrónica</td><td>Medir temperatura y actuar dentro de la tolerancia.</td><td>Una demora prolongada saca la temperatura del rango (plazos de minutos).</td></tr>
+<tr><td>Lavarropas</td><td>Controlar nivel de agua, motor y traba de puerta.</td><td>Centrifugar con agua o destrabar la puerta en marcha.</td></tr></table></div>
+<p>Otros válidos: molinete SUBE, cajero automático, GPS en navegación, alarma, airbag. (En la revisión se sugirió no repetir el semáforo de la Actividad 1.)</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Actividad 3a · Ascensor</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>Concurrente:</b> llamadas de varios pisos y de la cabina (eventos esporádicos a una <b>cola compartida</b>), control del motor (periódico), puertas y detección de obstáculos, monitoreo de seguridad, display. Comparten cola de pedidos, posición, sentido y confirmación de puertas cerradas.</p>
+<p><b>Secuencia válida:</b> recibir → elegir destino → cerrar y verificar puertas → habilitar movimiento → llegar y detenerse → habilitar apertura.</p>
+<p><b>Riesgos:</b> dos tareas actualizan la lista sin coordinación y se pierde una llamada; leer una confirmación vieja de puertas; abrir antes de detenerse o mover antes de verificar (orden); procesar tarde un aviso de seguridad (falla temporal); inanición de un piso extremo (el algoritmo SCAN la evita).</p>
+<p><b>Coordinación:</b> estado coherente y transiciones solo con sus condiciones; enclavamiento por hardware (cadena de seguridad). Seguridad estricta; tiempo de espera del usuario, requisito de servicio flexible.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Actividad 3b · Llamada de voz</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>Concurrente:</b> captura → codificación → transmisión → recepción → decodificación → reproducción, trabajando en paralelo sobre tramas distintas (pipeline). Comparten colas de tramas (jitter buffer) y el dispositivo de audio.</p>
+<p><b>Dependencias y riesgos:</b> cada trama se captura antes de codificarse y se recibe antes de reproducirse; la cola preserva identificación y orden; el productor no debe pisar una posición que el consumidor necesita (llena/vacía). Si falta una trama → corte u ocultación; si se acumula audio sin límite → más latencia; fuera de orden → sonido alterado.</p>
+<p><b>Clasificación:</b> la calidad global es flexible; una trama cuyo instante de reproducción ya venció es firme. <b>Coordinación:</b> cola acotada con posiciones protegidas, política explícita para audio atrasado o cola llena.</p></div></details></div>
+<div class="caja clave"><p class="caja-t">Conclusión del TP 6</p><p>Un semáforo de sincronización o un monitor evita una carrera; el cumplimiento de los plazos exige además analizar carga, bloqueo y peor caso. <b>No alcanza con que el resultado sea correcto: tiene que llegar a tiempo</b>, y en los sistemas críticos se diseña un estado seguro.</p></div>
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 13.1 · ¿Cumple el plazo?</p><p>Activación a los 20 ms, plazo relativo 10 ms, empieza a los 23 ms, ejecuta 4 ms, la interrumpe una tarea más prioritaria 2 ms. ¿Cumple?</p><details><summary>Ver resolución</summary><div class="sol"><p>Fin = 23 + 4 + 2 = 29 ms. Plazo absoluto = 30 ms. Respuesta = 9 ms ≤ 10: <b>cumple</b>, con 1 ms de margen.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 13.2 · Rate Monotonic</p><p>T1 (C = 1, T = 4), T2 (C = 2, T = 6), T3 (C = 1, T = 10). ¿Es planificable con RM?</p><details><summary>Ver resolución</summary><div class="sol"><p>U = 0,25 + 0,333 + 0,1 = <b>0,683</b> ≤ 0,780 (cota para n = 3): planificable. Comprobación con tiempos de respuesta: R1 = 1. R2 = 2 + ⌈R2/4⌉·1 → 3 ≤ 6. R3 = 1 + ⌈R/4⌉·1 + ⌈R/6⌉·2 → con R = 4: 1 + 1 + 2 = 4 ≤ 10. ✓</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 13.3 · RM falla, EDF no</p><p>T1 (C = 2, T = 5), T2 (C = 4, T = 7).</p><details><summary>Ver resolución</summary><div class="sol"><p>U = 0,4 + 0,571 = 0,971 &gt; 0,828: la cota no alcanza. Tiempo de respuesta de T2 con RM: R = 4 → 4 + ⌈4/5⌉·2 = 6 → 4 + ⌈6/5⌉·2 = 8 &gt; 7: <b>pierde el plazo</b>. Con EDF, U ≤ 1: <b>planificable</b>.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 13.4 · Inversión de prioridad</p><p>Alta (A), Media (M) y Baja (B). B toma el mutex; llega A y pide el mutex; llega M (no usa el mutex). Describí qué pasa sin y con herencia de prioridad.</p><details><summary>Ver resolución</summary><div class="sol"><p><b>Sin herencia:</b> A se bloquea esperando a B; M expropia a B (es más prioritaria) y corre todo lo que quiera; A espera lo que dure M: su retraso no está acotado por su propia sección crítica. <b>Con herencia:</b> al bloquearse A, B hereda la prioridad alta; M no puede expropiarla; B termina su sección crítica, libera, vuelve a su prioridad y A entra. El bloqueo de A queda acotado a la sección crítica de B.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 13.5 · Disponibilidad</p><p>MTTF = 500 h, MTTR = 4 h. ¿Disponibilidad? ¿Cuánto tendría que bajar el MTTR para llegar a 99,9 %?</p><details><summary>Ver resolución</summary><div class="sol"><p>500 / 504 = <b>99,2 %</b>. Para 99,9 %: 500 / (500 + x) = 0,999 → x ≈ <b>0,5 h</b> (30 min). Por eso se usa redundancia (fail-operational): conmutar en segundos baja el MTTR efectivo.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="14"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. Un sistema de tiempo real es aquel que…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Es muy rápido</button><button type="button" class="mc-op" data-i="1">Es correcto solo si responde dentro del plazo</button><button type="button" class="mc-op" data-i="2">Usa un RTOS siempre</button><button type="button" class="mc-op" data-i="3">No tiene concurrencia</button></div><p class="mc-ex" hidden>Predecible, no necesariamente rápido.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Una trama de audio que llega después de su reproducción es un caso de plazo…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Estricto</button><button type="button" class="mc-op" data-i="1">Firme</button><button type="button" class="mc-op" data-i="2">Flexible</button><button type="button" class="mc-op" data-i="3">No es tiempo real</button></div><p class="mc-ex" hidden>El resultado tardío ya no vale.</p></div>
+<div class="mc" data-c="2"><p class="mc-q">3. El control de frenado ABS es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Flexible</button><button type="button" class="mc-op" data-i="1">Firme</button><button type="button" class="mc-op" data-i="2">Estricto</button><button type="button" class="mc-op" data-i="3">No es tiempo real</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. Activación 10, inicio 12, fin 17, plazo relativo 8. Tiempo de respuesta:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">5 ms</button><button type="button" class="mc-op" data-i="1">7 ms</button><button type="button" class="mc-op" data-i="2">8 ms</button><button type="button" class="mc-op" data-i="3">18 ms</button></div><p class="mc-ex" hidden>Fin − activación.</p></div>
+<div class="mc" data-c="2"><p class="mc-q">5. Mismo ejemplo: plazo absoluto:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">8 ms</button><button type="button" class="mc-op" data-i="1">17 ms</button><button type="button" class="mc-op" data-i="2">18 ms</button><button type="button" class="mc-op" data-i="3">20 ms</button></div><p class="mc-ex" hidden>10 + 8.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Una tarea esporádica…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Tiene período fijo</button><button type="button" class="mc-op" data-i="1">Tiene separación mínima conocida entre activaciones</button><button type="button" class="mc-op" data-i="2">Nunca se activa</button><button type="button" class="mc-op" data-i="3">Es la de menor prioridad</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. Rate Monotonic asigna más prioridad a…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Mayor tiempo de ejecución</button><button type="button" class="mc-op" data-i="1">Menor período</button><button type="button" class="mc-op" data-i="2">Plazo más cercano</button><button type="button" class="mc-op" data-i="3">La que llegó primero</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. EDF es planificable si y solo si…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">U ≤ 0,69</button><button type="button" class="mc-op" data-i="1">U ≤ 1</button><button type="button" class="mc-op" data-i="2">U ≤ n</button><button type="button" class="mc-op" data-i="3">Siempre</button></div><p class="mc-ex" hidden>Tareas periódicas independientes, plazo = período.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. Cota de Liu y Layland para 2 tareas:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">1</button><button type="button" class="mc-op" data-i="1">0,828</button><button type="button" class="mc-op" data-i="2">0,693</button><button type="button" class="mc-op" data-i="3">0,5</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="0"><p class="mc-q">10. Inversión de prioridad: la alta espera porque…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Una media expropia a la baja que retiene el recurso</button><button type="button" class="mc-op" data-i="1">La alta tiene un bug</button><button type="button" class="mc-op" data-i="2">Hay interbloqueo</button><button type="button" class="mc-op" data-i="3">El planificador es FIFO</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">11. Herencia de prioridad: quien retiene el recurso…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Baja su prioridad</button><button type="button" class="mc-op" data-i="1">Hereda temporalmente la prioridad de la alta</button><button type="button" class="mc-op" data-i="2">Es abortado</button><button type="button" class="mc-op" data-i="3">Libera inmediatamente</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">12. ABS que ante falla se desactiva y deja el freno convencional es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Fail-safe</button><button type="button" class="mc-op" data-i="1">Fail-soft</button><button type="button" class="mc-op" data-i="2">Fail-operational</button><button type="button" class="mc-op" data-i="3">Best effort</button></div><p class="mc-ex" hidden>Mantiene lo esencial con pérdida controlada.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">13. MTTF = 99 h, MTTR = 1 h. Disponibilidad:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">98 %</button><button type="button" class="mc-op" data-i="1">99 %</button><button type="button" class="mc-op" data-i="2">99,9 %</button><button type="button" class="mc-op" data-i="3">100 %</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">14. WCET significa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Tiempo medio de ejecución</button><button type="button" class="mc-op" data-i="1">Tiempo de ejecución en el peor caso</button><button type="button" class="mc-op" data-i="2">Tiempo de espera</button><button type="button" class="mc-op" data-i="3">Tiempo de respuesta</button></div><p class="mc-ex" hidden></p></div>
+<nav class="pie"><a class="ant" href="12-proyecto-gateway.html">← Proyecto integrador: API gateway concurrente</a><a href="index.html">Índice</a><a class="sig" href="14-repaso.html">Repaso final y glosario →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

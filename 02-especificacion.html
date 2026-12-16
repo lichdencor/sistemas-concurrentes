@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Especificación de sistemas concurrentes · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad I-II</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li class=actual><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">02 · Unidad I-II</p>
+<h1>Especificación de sistemas concurrentes</h1>
+<p class="bajada">Invariantes, pre y postcondiciones, seguridad y progreso, máquinas de estado, declaración e implementación.</p>
+<div class="caja add"><p class="caja-t">Por qué existe esta página</p><p>El plan de estudio pide «Especificación de sistemas concurrentes, declaración e implementación». En los TPs la especificación aparece repartida (los criterios de corrección del TP 7, los invariantes del resumen, el modelo de estados del TP 4). Acá se junta todo y se completa con notación estándar.</p></div>
+
+<h2>1. Especificar antes de programar</h2>
+<p>Especificar un sistema concurrente es decir <b>qué</b> debe cumplir, sin decir todavía <b>cómo</b>. Sin especificación no se puede decidir si un comportamiento indeterminista es un error (página 01). Una especificación útil tiene:</p>
+<ol>
+<li><b>Actores o procesos:</b> quiénes actúan (clientes, cocineros, hilos de Tomcat, chequeo de salud).</li>
+<li><b>Estado compartido:</b> qué datos ven varios actores (la cola, <code>vivo[]</code>, los contadores).</li>
+<li><b>Operaciones</b> con su <b>precondición</b> o <b>guarda</b> (cuándo se pueden ejecutar) y su <b>efecto</b>.</li>
+<li><b>Propiedades de seguridad:</b> invariantes que valen en todo estado observable.</li>
+<li><b>Propiedades de progreso:</b> qué debe terminar ocurriendo, y con qué supuestos de justicia.</li>
+<li>En tiempo real, además, <b>restricciones temporales</b>: período, plazo, peor caso (página 13).</li>
+</ol>
+
+<h2>2. Declaración e implementación</h2>
+<p>Los lenguajes concurrentes separan la <b>declaración</b> (la interfaz visible: qué procesos existen, qué operaciones ofrece un recurso, con qué parámetros) de la <b>implementación</b> (el cuerpo: cómo se sincroniza). La declaración es el contrato; la implementación puede cambiar (semáforos, monitor, mensajes) sin cambiar a los que lo usan.</p>
+<div class="dos"><div>
+<p><b>Pascal-FC · declaración de procesos</b></p>
+<pre class="codigo" data-lang="pascal-fc"><code>program ejemplo;
+var cuenta: integer;
+    mutex: semaphore;
+
+process type Cajero(id: integer);
+begin
+  wait(mutex);
+  cuenta := cuenta + 1;   { sección crítica }
+  signal(mutex)
+end;
+
+var c1, c2: Cajero;
+begin
+  cuenta := 0;
+  initial(mutex, 1);
+  cobegin
+    c1(1); c2(2)
+  coend;
+  writeln(cuenta)
+end.</code></pre>
+</div><div>
+<p><b>Java · interfaz y una implementación</b></p>
+<pre class="codigo" data-lang="java"><code>// Declaración: el contrato del recurso
+interface Buffer&lt;T&gt; {
+  /** Bloquea si está lleno. */
+  void poner(T x) throws InterruptedException;
+  /** Bloquea si está vacío. */
+  T sacar() throws InterruptedException;
+}
+
+// Implementación: un monitor (ver página 09)
+class BufferMonitor&lt;T&gt; implements Buffer&lt;T&gt; {
+  private final java.util.ArrayDeque&lt;T&gt; q = new java.util.ArrayDeque&lt;&gt;();
+  private final int cap;
+  BufferMonitor(int cap) { this.cap = cap; }
+  public synchronized void poner(T x) throws InterruptedException {
+    while (q.size() == cap) wait();
+    q.addLast(x); notifyAll();
+  }
+  public synchronized T sacar() throws InterruptedException {
+    while (q.isEmpty()) wait();
+    T x = q.removeFirst(); notifyAll(); return x;
+  }
+}</code></pre>
+</div></div>
+<p>En <b>Ada</b> la separación es explícita: un <code>protected type</code> o un <code>task type</code> tiene una parte de especificación (las entradas visibles) y un <code>body</code> aparte (página 09 y 10).</p>
+
+<h2>3. Notación para propiedades</h2>
+<div class="tabla"><table>
+<tr><th>Tipo</th><th>Notación informal</th><th>Lógica temporal (LTL)</th><th>Ejemplo</th></tr>
+<tr><td>Invariante (seguridad)</td><td>«siempre P»</td><td>□ P</td><td>□ (enCS₁ + enCS₂ ≤ 1)</td></tr>
+<tr><td>Respuesta (progreso)</td><td>«si pide, alguna vez entra»</td><td>□ (pide → ◇ entra)</td><td>Cada pedido aceptado se entrega.</td></tr>
+<tr><td>Precedencia</td><td>«B nunca antes que A»</td><td>¬B U A</td><td>S2 no empieza antes de que termine S1.</td></tr>
+<tr><td>Plazo</td><td>«responde en ≤ D»</td><td>(lógicas temporizadas)</td><td>fin − activación ≤ 8 ms.</td></tr>
+</table></div>
+<p>□ se lee «siempre», ◇ «alguna vez», U «hasta». No hace falta dominar LTL: alcanza con saber traducir una regla en palabras a «siempre» o «alguna vez» y reconocer si es de seguridad o de progreso.</p>
+
+<h2>4. Especificar con estados y transiciones</h2>
+<p>Muchos sistemas concurrentes se especifican como una <b>máquina de estados</b>: cada objeto tiene estados y cada transición exige un estado previo. Dos ejemplos reales del material:</p>
+<ul>
+<li><b>Pedido del restaurante (resumen):</b> recibido → preparando → listo → en reparto → entregado. Cada transición exige el estado anterior correcto, hay un único responsable por etapa, ningún pedido se duplica, a lo sumo 3 pendientes y 2 listos.</li>
+<li><b>Ascensor (TP 6):</b> recibir solicitud → elegir destino → cerrar y verificar puertas → habilitar movimiento → llegar y detenerse → habilitar apertura. «Abrir antes de detenerse» o «mover antes de verificar» son errores de orden.</li>
+</ul>
+
+<div class="caja tp"><p class="caja-t">Una especificación real: criterios de corrección del TP 7</p><p>El gateway se declaró correcto si, <b>en cualquier intercalado</b>:</p>
+<ul><li><b>Límite por backend</b> (seguridad): nunca hay más de 2 pedidos en curso hacia un mismo backend.</li>
+<li><b>Contadores exactos</b> (seguridad): el total registrado coincide con los pedidos recibidos.</li>
+<li><b>Reparto parejo</b> (seguridad): con todos vivos, el round-robin no repite ni saltea posiciones.</li>
+<li><b>Sin pérdida de eventos</b> (seguridad): cada evento de la bitácora se escribe una sola vez.</li>
+<li><b>Progreso:</b> ningún pedido espera para siempre; toda espera tiene un tiempo máximo.</li></ul>
+<p>Primero se escribieron las propiedades, después se eligió el mecanismo para cada una, y al final las pruebas las midieron.</p></div>
+
+<h2>5. Verificar contra la especificación</h2>
+<ul>
+<li><b>Pruebas:</b> muestran que en <i>algunas</i> ejecuciones se cumple. No recorren todos los intercalados. En el TP 3, 20 corridas no prueban todas las planificaciones posibles.</li>
+<li><b>Exploración de estados (model checking):</b> se modela cada <code>wait</code>, <code>signal</code> y operación como un paso atómico y se recorren <i>todos</i> los estados alcanzables. En el TP 4: polinomio 26 estados, figura a 149, figura b 124; en los tres casos se alcanzaron todos los órdenes topológicos válidos (3, 8 y 7) y ningún estado sin salida.</li>
+<li><b>Razonamiento:</b> invariantes que se conservan en cada paso, y para progreso, un argumento de que «alguien puede avanzar» (por ejemplo, el grafo de espera no tiene ciclos).</li>
+</ul>
+
+<div class="caja ojo"><p class="caja-t">Validar el modelo no es validar el programa</p><p>El TP 4 lo aclara: la exploración valida el modelo, no es una compilación en Pascal ni una prueba del planificador real. Las 100 corridas en Java complementan, pero por sí solas no demuestran todos los intercalados.</p></div>
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 2.1 · Especificar el estacionamiento</p><p>Un estacionamiento tiene N lugares, una entrada y una salida. Escribí actores, estado, operaciones con guarda, un invariante y una propiedad de progreso.</p><details><summary>Ver resolución</summary><div class="sol"><ul><li><b>Actores:</b> autos (procesos).</li><li><b>Estado:</b> <code>ocupados</code>.</li>
+<li><b>Operaciones:</b> <code>entrar()</code> con guarda <code>ocupados &lt; N</code>, efecto <code>ocupados++</code>; <code>salir()</code> con guarda <code>ocupados &gt; 0</code> (de hecho, solo sale quien entró), efecto <code>ocupados--</code>.</li>
+<li><b>Invariante:</b> □ (0 ≤ ocupados ≤ N).</li><li><b>Progreso:</b> □ (quiere entrar → ◇ entra), suponiendo que todo auto que entra alguna vez sale y que la espera es justa (FIFO).</li>
+<li><b>Implementación natural:</b> un semáforo contador inicializado en N (página 06).</li></ul></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 2.2 · Seguridad o progreso en el restaurante</p><p>Clasificá: (a) a lo sumo 3 pedidos pendientes; (b) cada pedido aceptado se entrega; (c) ningún pedido pasa de recibido a listo sin pasar por preparando; (d) al cerrar, ningún hilo queda esperando.</p><details><summary>Ver resolución</summary><div class="sol"><p>(a) seguridad (invariante de capacidad); (b) progreso; (c) seguridad (orden de transiciones); (d) progreso (terminación ordenada: se cierra la recepción y se despierta a quienes esperan).</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 2.3 · Declaración vs implementación</p><p>El gateway del TP 7 usa <code>Semaphore</code> para los permisos por backend. Si se reemplazara por un monitor con un contador, ¿cambia la declaración para los servlets? ¿Qué habría que escribir a mano?</p><details><summary>Ver resolución</summary><div class="sol"><p>No cambia el contrato («tomar permiso con espera acotada, devolverlo»). Sí cambia la implementación: habría que escribir el contador, el <code>while (libres == 0) wait(resta)</code>, el <code>notify</code> al devolver y, para tener justicia FIFO como <code>Semaphore(2, true)</code>, una cola explícita de turnos. Por eso el TP eligió el semáforo.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="8"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. En LTL, □ P se lee…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Alguna vez P</button><button type="button" class="mc-op" data-i="1">Siempre P</button><button type="button" class="mc-op" data-i="2">P hasta Q</button><button type="button" class="mc-op" data-i="3">Nunca P</button></div><p class="mc-ex" hidden>□ = siempre; ◇ = alguna vez.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. □ (pide → ◇ entra) expresa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Un invariante de seguridad</button><button type="button" class="mc-op" data-i="1">Una propiedad de respuesta (progreso)</button><button type="button" class="mc-op" data-i="2">Un plazo</button><button type="button" class="mc-op" data-i="3">Exclusión mutua</button></div><p class="mc-ex" hidden>Si pide, alguna vez entra.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. La declaración de un recurso concurrente describe…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Cómo se sincroniza por dentro</button><button type="button" class="mc-op" data-i="1">La interfaz visible: operaciones y parámetros</button><button type="button" class="mc-op" data-i="2">El planificador del SO</button><button type="button" class="mc-op" data-i="3">Los tiempos de ejecución</button></div><p class="mc-ex" hidden>La implementación (body) puede cambiar sin cambiar el contrato.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. ¿Qué prueba la exploración de estados del TP 4?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Que el programa Java es correcto en cualquier JVM</button><button type="button" class="mc-op" data-i="1">Que el modelo alcanza todos los órdenes válidos y no tiene estados sin salida</button><button type="button" class="mc-op" data-i="2">Que es más rápido</button><button type="button" class="mc-op" data-i="3">Nada</button></div><p class="mc-ex" hidden>Valida el modelo, no la implementación concreta.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. «Nunca más de 2 pedidos en curso hacia un backend» (TP 7) es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Progreso</button><button type="button" class="mc-op" data-i="1">Seguridad</button><button type="button" class="mc-op" data-i="2">Justicia</button><button type="button" class="mc-op" data-i="3">Un plazo</button></div><p class="mc-ex" hidden>Es un invariante.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Una guarda de una operación es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Su postcondición</button><button type="button" class="mc-op" data-i="1">La condición bajo la cual puede ejecutarse</button><button type="button" class="mc-op" data-i="2">Un tipo de lock</button><button type="button" class="mc-op" data-i="3">Un hilo daemon</button></div><p class="mc-ex" hidden>Ej.: entrar() con guarda ocupados &lt; N.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">7. ¿Por qué 100 corridas exitosas no prueban corrección?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Porque no recorren todos los intercalados posibles</button><button type="button" class="mc-op" data-i="1">Porque Java es indeterminista siempre</button><button type="button" class="mc-op" data-i="2">Porque falta compilar con -Xlint</button><button type="button" class="mc-op" data-i="3">Sí la prueban</button></div><p class="mc-ex" hidden>Las pruebas aportan evidencia, no demostración.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. En la máquina de estados del pedido del restaurante, ¿qué viola la especificación?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Pasar de preparando a listo</button><button type="button" class="mc-op" data-i="1">Pasar de recibido a listo sin preparando</button><button type="button" class="mc-op" data-i="2">Entregar después de en reparto</button><button type="button" class="mc-op" data-i="3">Tener 2 listos</button></div><p class="mc-ex" hidden>Cada transición exige el estado anterior correcto.</p></div>
+<nav class="pie"><a class="ant" href="01-fundamentos.html">← Concurrencia, paralelismo y orden temporal</a><a href="index.html">Índice</a><a class="sig" href="03-bernstein-grafos.html">Bernstein, grafos de precedencia y cobegin →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

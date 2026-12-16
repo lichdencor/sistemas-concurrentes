@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitores y objetos protegidos · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad IV · TP 7</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li class=actual><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">09 · Unidad IV · TP 7</p>
+<h1>Monitores y objetos protegidos</h1>
+<p class="bajada">synchronized, wait y notifyAll, Lock y Condition, semánticas de señal, objetos protegidos de Ada, restaurante.</p>
+
+<h2>1. Qué es un monitor</h2>
+<p>Un <b>monitor</b> (Hoare, Brinch Hansen) reúne en un solo objeto el <b>estado compartido</b>, las <b>operaciones</b> permitidas y la <b>coordinación</b> de quienes deben esperar. Garantiza que un solo hilo por vez ejecuta sus operaciones (exclusión mutua implícita) y ofrece <b>variables de condición</b> para esperar a que el estado cambie.</p>
+<p>Es un <b>objeto protegido</b>: nadie toca el estado desde afuera, así que no se puede "olvidar" un <code>wait(mutex)</code> como con semáforos sueltos.</p>
+<h3>Qué pasa al esperar y notificar</h3>
+<ol>
+<li>El hilo adquiere el bloqueo y comprueba el <b>predicado</b> (por ejemplo, «la cola tiene algún elemento»). Si es falso, <code>wait()</code> lo pone en espera <b>y libera el bloqueo en una sola operación</b>. Otro hilo puede entrar y cambiar el estado.</li>
+<li>Quien cambia el estado usa <code>notify()</code> (despierta a uno) o <code>notifyAll()</code> (a todos). Con semántica <b>signal and continue</b>, el que notifica sigue dentro del monitor hasta liberar el cerrojo.</li>
+<li>Cada hilo despertado <b>recupera el bloqueo</b> antes de volver de <code>wait()</code> y <b>vuelve a comprobar el predicado con <code>while</code></b>. Si sigue sin poder avanzar, espera otra vez.</li>
+</ol>
+<pre class="codigo" data-lang="java"><code>// Java: búfer acotado como monitor (métodos del mismo objeto)
+synchronized void poner(int pedido) throws InterruptedException {
+    while (cola.size() &gt;= capacidad) wait();
+    cola.addLast(pedido);
+    notifyAll();
+}
+
+synchronized int retirar() throws InterruptedException {
+    while (cola.isEmpty()) wait();
+    int pedido = cola.removeFirst();
+    notifyAll();
+    return pedido;
+}</code></pre>
+<div class="caja ojo"><p class="caja-t">Siempre while, nunca if</p><p><b>Dos cocineros y un solo pedido.</b> Ambos esperan; llega un pedido y <code>notifyAll</code> despierta a los dos. El primero recupera el bloqueo y retira el pedido. Cuando entra el segundo, la cola vuelve a estar vacía. Con <code>if</code> intentaría retirar de una cola vacía; con <code>while</code> vuelve a esperar. Además Java admite <b>despertares espurios</b>.</p></div>
+
+<div class="tabla"><table>
+<tr><th>Mecanismo</th><th>Qué conserva</th><th>Qué significa despertar</th></tr>
+<tr><td><b>Semáforo</b></td><td>Permisos emitidos y todavía sin consumir. Un signal sin nadie esperando <b>queda guardado</b>.</td><td>Un wait exitoso obtuvo un permiso: puede seguir.</td></tr>
+<tr><td><b>Variable de condición</b></td><td>Nada. El dato protegido dice si se puede avanzar. Un notify sin oyentes <b>se pierde</b>.</td><td>Hay que retomar el cerrojo y revisar otra vez el estado.</td></tr>
+</table></div>
+
+<div class="caja add"><p class="caja-t">Semánticas de la señal</p><ul><li><b>Signal and continue</b> (Mesa; Java, C#, Python, pthreads): el que señala sigue; el despertado compite después por el lock. Por eso el <code>while</code>.</li>
+<li><b>Signal and wait / signal and urgent wait</b> (Hoare): el que señala cede el monitor inmediatamente al despertado, que encuentra la condición tal como quedó. Con Hoare alcanzaría un <code>if</code>, pero es más difícil de implementar.</li>
+<li><b>Signal and exit</b> (Brinch Hansen, Pascal Concurrente): signal solo puede ser la última instrucción del procedimiento.</li></ul></div>
+
+<h2>2. Monitores explícitos: Lock y Condition</h2>
+<p><code>synchronized</code> da <b>una sola</b> cola de espera por objeto: <code>notifyAll</code> despierta a productores y consumidores mezclados. Con <code>ReentrantLock</code> se pueden crear <b>varias</b> <code>Condition</code>, una por predicado.</p>
+
+<div class="caja tp"><p class="caja-t">TP 7 · Bitacora: productor-consumidor con Lock y dos Condition</p><p>Productores: los hilos de Tomcat (y el chequeo de salud). Consumidor: el hilo <code>escritor-bitacora</code>. Buffer de 16.</p><pre class="codigo" data-lang="java"><code>private final ReentrantLock lock = new ReentrantLock();
+private final Condition noLleno = lock.newCondition();
+private final Condition noVacio = lock.newCondition();
+
+public void registrar(String texto) {           // productor
+    lock.lock();
+    try {
+        while (buffer.size() == capacidad) {
+            noLleno.awaitUninterruptibly();     // libera el lock mientras espera
+        }
+        buffer.addLast(linea);
+        noVacio.signal();                       // hay algo para el consumidor
+    } finally {
+        lock.unlock();                          // SIEMPRE en finally
+    }
+}
+
+private String sacar() throws InterruptedException {   // consumidor
+    lock.lock();
+    try {
+        while (buffer.isEmpty()) {
+            noVacio.await();
+        }
+        String linea = buffer.removeFirst();
+        noLleno.signal();                       // quedó un lugar
+        return linea;
+    } finally {
+        lock.unlock();
+    }
+}
+// El escritor llama a sacar() y escribe en disco DESPUÉS de soltar el lock.</code></pre><p><b>Medido:</b> con 10 ms de demora por línea y 400 pedidos, el buffer llegó a 16/16, hubo 367 esperas de productores en <code>noLleno</code> y se escribieron los 432 eventos sin perder ninguno.</p></div>
+<div class="caja tp"><p class="caja-t">TP 7 · MonitorBackends: round-robin y espera por un backend vivo</p><p>Estado protegido: <code>vivo[]</code> e <code>indice</code>. Condición: «hay al menos un backend vivo». Señala el hilo <code>chequeo-salud</code>.</p><pre class="codigo" data-lang="java"><code>public synchronized Backend elegir(long esperaMs) throws InterruptedException {
+    long limite = System.currentTimeMillis() + esperaMs;
+    while (!hayVivo()) {                       // while, no if
+        long resta = limite - System.currentTimeMillis();
+        if (resta &lt;= 0) return null;           // espera acotada → 503
+        wait(resta);                           // libera el monitor
+    }
+    for (int paso = 0; paso &lt; n; paso++) {
+        int i = indice;
+        indice = (indice + 1) % n;             // leer y avanzar: una sola operación
+        if (vivo[i]) return backends.get(i);
+    }
+    return null;
+}
+
+public synchronized boolean marcar(Backend b, boolean estaVivo) {
+    if (vivo[b.indice] == estaVivo) return false;
+    vivo[b.indice] = estaVivo;
+    if (estaVivo) notifyAll();                 // despierta a los de elegir()
+    return true;
+}</code></pre><ul><li><b>wait libera el monitor:</b> si no, el chequeo de salud nunca podría entrar a <code>marcar()</code>.</li>
+<li><b>notifyAll y no notify:</b> puede haber varios pedidos esperando y todos pueden avanzar cuando vuelve un backend.</li>
+<li><b>Medido:</b> con los cuatro caídos, un pedido espera; al volver srv2, responde 200 en 2,52 s. Sin backends, 503 a los 6,00 s.</li></ul></div>
+<div class="caja tp"><p class="caja-t">TP 7 · Metricas: por qué no alcanza con AtomicLong</p><p>En <code>entrar()</code> cambian juntos <code>total</code>, <code>enVuelo</code> y <code>maxEnVuelo</code>. El máximo depende del valor de <code>enVuelo</code> en ese instante: aunque cada ++ fuera atómico, otro hilo podría meterse entre el incremento y la comparación. <code>instantanea()</code> copia todo bajo el monitor para que el panel nunca vea un estado a medio actualizar. <b>Atomicidad de operaciones compuestas ≠ atomicidad de cada variable.</b></p></div>
+
+<h2>3. El restaurante concurrente (ejemplo del resumen)</h2>
+<p>Dos productor-consumidor encadenados y coordinados con <b>un mismo monitor</b>: 3 clientes producen pedidos → cola <i>pendientes</i> (3 lugares) → 2 cocineros los transforman → cola <i>listos</i> (2 lugares) → 2 repartidores consumen.</p>
+<div class="tabla"><table>
+<tr><th>Participante</th><th>Cuándo espera</th><th>Qué lo habilita</th></tr>
+<tr><td>Cliente</td><td>Hay 3 pendientes y la recepción sigue abierta.</td><td>Un cocinero retira un pendiente.</td></tr>
+<tr><td>Cocinero</td><td>Faltan pedidos, o tras preparar uno ya hay 2 listos.</td><td>Llega un pedido o un repartidor deja espacio.</td></tr>
+<tr><td>Repartidor</td><td>Listos vacía y la cocina aún puede producir.</td><td>Un cocinero publica un listo.</td></tr>
+</table></div>
+<p>Esbozo en Python con <code>threading.Condition</code> (reconstrucción ilustrativa a partir de la descripción del resumen):</p>
+<pre class="codigo" data-lang="python"><code>import threading
+from collections import deque
+
+class Restaurante:
+    def __init__(self):
+        self._c = threading.Condition()
+        self.pendientes, self.listos = deque(), deque()
+        self.abierto, self.cocinando = True, 0
+
+    def pedir(self, p):                       # cliente
+        with self._c:
+            while len(self.pendientes) == 3 and self.abierto:
+                self._c.wait()
+            if not self.abierto: return False
+            self.pendientes.append(p)
+            self._c.notify_all()               # distintos roles pueden habilitarse
+            return True
+
+    def tomar_para_cocinar(self):             # cocinero
+        with self._c:
+            while not self.pendientes and self.abierto:
+                self._c.wait()
+            if not self.pendientes: return None   # cerrado y vacío: terminar
+            self.cocinando += 1
+            p = self.pendientes.popleft()      # extraer + asignar = una unidad
+            self._c.notify_all()
+            return p
+        # cocinar(p) se hace FUERA del bloqueo
+
+    def publicar_listo(self, p):              # cocinero
+        with self._c:
+            while len(self.listos) == 2:
+                self._c.wait()
+            self.listos.append(p); self.cocinando -= 1
+            self._c.notify_all()
+
+    def tomar_para_repartir(self):            # repartidor
+        with self._c:
+            while not self.listos and (self.abierto or self.pendientes or self.cocinando):
+                self._c.wait()
+            if not self.listos: return None    # nadie más puede publicar: terminar
+            p = self.listos.popleft(); self._c.notify_all(); return p
+
+    def cerrar(self):
+        with self._c:
+            self.abierto = False
+            self._c.notify_all()               # despertar a todos para que terminen</code></pre>
+<ul>
+<li><b>Por qué <code>notify_all</code>:</b> un cambio puede habilitar a roles distintos y hay una sola condición.</li>
+<li><b>FIFO local:</b> si un cocinero retira A antes que otro retire B, pero B se cocina más rápido, B puede llegar a listos y entregarse primero. Cada cola respeta su orden de extracción.</li>
+<li><b>Terminación:</b> se cierra la recepción y se avisa; los cocineros agotan pendientes; un repartidor termina cuando no quedan listos ni cocineros activos ni pendientes. El coordinador usa <code>join()</code> <b>fuera</b> del monitor.</li>
+<li><b>Verificación:</b> recibido → preparando → listo → en reparto → entregado, un responsable por etapa, sin duplicados, ≤ 3 pendientes y ≤ 2 listos, controlados con <code>assert</code>.</li>
+</ul>
+
+<div class="caja add"><p class="caja-t">Objetos protegidos de Ada</p><p>El plan dice «objetos protegidos»: es el nombre del mecanismo de Ada 95, un monitor con <b>guardas</b> (barreras) en lugar de wait/notify explícitos.</p><pre class="codigo" data-lang="ada"><code>protected type Buffer is                       -- especificación (declaración)
+   entry Poner (X : in Integer);
+   entry Sacar (X : out Integer);
+private
+   Datos : array (0 .. 9) of Integer;
+   Cant, Ini : Natural := 0;
+end Buffer;
+
+protected body Buffer is                       -- implementación
+   entry Poner (X : in Integer) when Cant &lt; 10 is   -- guarda
+   begin
+      Datos ((Ini + Cant) mod 10) := X;  Cant := Cant + 1;
+   end Poner;
+   entry Sacar (X : out Integer) when Cant &gt; 0 is
+   begin
+      X := Datos (Ini);  Ini := (Ini + 1) mod 10;  Cant := Cant - 1;
+   end Sacar;
+end Buffer;</code></pre><p>Las <b>funciones</b> son de solo lectura (varias a la vez), los <b>procedures</b> y <b>entries</b> son exclusivos. Las guardas se reevalúan automáticamente al salir de cada operación: no hay notify que olvidar ni if/while que confundir.</p></div>
+
+<div class="tabla"><table>
+<tr><th>Lenguaje</th><th>Exclusión</th><th>Esperar</th><th>Avisar</th></tr>
+<tr><td>Java (implícito)</td><td><code>synchronized</code></td><td><code>wait()</code></td><td><code>notify()</code> / <code>notifyAll()</code></td></tr>
+<tr><td>Java (explícito)</td><td><code>ReentrantLock</code></td><td><code>cond.await()</code></td><td><code>signal()</code> / <code>signalAll()</code></td></tr>
+<tr><td>C#</td><td><code>lock(obj)</code></td><td><code>Monitor.Wait</code></td><td><code>Monitor.Pulse</code> / <code>PulseAll</code></td></tr>
+<tr><td>Python</td><td><code>with cond:</code></td><td><code>cond.wait()</code> / <code>wait_for(pred)</code></td><td><code>notify()</code> / <code>notify_all()</code></td></tr>
+<tr><td>Ada</td><td><code>protected</code></td><td>guarda <code>when</code></td><td>automático</td></tr>
+</table></div>
+
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 9.1 · notify en vez de notifyAll</p><p>En el búfer con <code>synchronized</code>, un solo wait-set guarda productores y consumidores. ¿Qué puede fallar si se usa <code>notify()</code>?</p><details><summary>Ver resolución</summary><div class="sol"><p>Un productor que acaba de llenar el búfer puede despertar a <b>otro productor</b> en lugar de a un consumidor. Ese productor ve el búfer lleno y vuelve a esperar: el aviso se perdió y los consumidores siguen dormidos. En el peor caso, todos quedan esperando. Soluciones: <code>notifyAll</code>, o dos <code>Condition</code> separadas como la Bitacora.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 9.2 · Semáforo con un monitor</p><p>Implementá un semáforo contador con <code>synchronized</code>.</p><details><summary>Ver resolución</summary><div class="sol"><pre class="codigo" data-lang="java"><code>class MiSemaforo {
+    private int permisos;
+    MiSemaforo(int inicial) { permisos = inicial; }
+    synchronized void adquirir() throws InterruptedException {
+        while (permisos == 0) wait();
+        permisos--;
+    }
+    synchronized void liberar() {
+        permisos++;
+        notify();          // basta uno: todos esperan la misma condición
+    }
+}</code></pre><p>El contador hace que un <code>liberar()</code> sin nadie esperando no se pierda: así un monitor emula la «memoria» de un semáforo.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 9.3 · ¿Dónde va el trabajo lento?</p><p>¿Por qué el gateway reenvía el pedido HTTP fuera de toda zona crítica y la bitácora escribe en disco después de soltar el lock?</p><details><summary>Ver resolución</summary><div class="sol"><p>Porque mientras un hilo tiene el lock, todos los demás que lo necesitan esperan. Una operación de red o disco puede tardar segundos: retenerla dentro serializaría el sistema entero. Regla: dentro del monitor, solo lo mínimo para mantener el estado coherente.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="12"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. wait() dentro de un monitor…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Retiene el lock</button><button type="button" class="mc-op" data-i="1">Libera el lock y espera, en una sola operación</button><button type="button" class="mc-op" data-i="2">Termina el hilo</button><button type="button" class="mc-op" data-i="3">Equivale a sleep</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. ¿Por qué while y no if alrededor de wait()?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Por estilo</button><button type="button" class="mc-op" data-i="1">Al despertar la condición puede no cumplirse (signal-and-continue, despertares espurios)</button><button type="button" class="mc-op" data-i="2">Java no permite if</button><button type="button" class="mc-op" data-i="3">Para que sea más rápido</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. Un notify() sin hilos esperando…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Queda guardado</button><button type="button" class="mc-op" data-i="1">Se pierde</button><button type="button" class="mc-op" data-i="2">Lanza excepción</button><button type="button" class="mc-op" data-i="3">Bloquea</button></div><p class="mc-ex" hidden>A diferencia de signal de semáforo.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. Con semántica signal-and-continue, el que notifica…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Cede el monitor inmediatamente</button><button type="button" class="mc-op" data-i="1">Sigue dentro hasta liberar el lock</button><button type="button" class="mc-op" data-i="2">Termina</button><button type="button" class="mc-op" data-i="3">Se bloquea</button></div><p class="mc-ex" hidden>Es la semántica de Java, C# y Python.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. ¿Qué ventaja tiene ReentrantLock + dos Condition en la Bitacora?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Es más corto</button><button type="button" class="mc-op" data-i="1">Cada signal despierta solo al tipo de hilo que puede avanzar</button><button type="button" class="mc-op" data-i="2">No necesita unlock</button><button type="button" class="mc-op" data-i="3">Evita el GIL</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Con ReentrantLock, unlock() debe ir…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Antes del lock</button><button type="button" class="mc-op" data-i="1">En un finally</button><button type="button" class="mc-op" data-i="2">Opcional</button><button type="button" class="mc-op" data-i="3">En otro hilo</button></div><p class="mc-ex" hidden>No se libera solo como synchronized.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. En MonitorBackends, ¿quién llama a notifyAll?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Los hilos de Tomcat</button><button type="button" class="mc-op" data-i="1">El hilo chequeo-salud en marcar()</button><button type="button" class="mc-op" data-i="2">El escritor de bitácora</button><button type="button" class="mc-op" data-i="3">Nadie</button></div><p class="mc-ex" hidden>Cuando un backend vuelve a estar vivo.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. ¿Por qué un AtomicLong por campo no alcanza en Metricas.entrar()?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Es lento</button><button type="button" class="mc-op" data-i="1">La operación sobre varios campos tiene que ser atómica en conjunto</button><button type="button" class="mc-op" data-i="2">No existe AtomicLong</button><button type="button" class="mc-op" data-i="3">Sí alcanza</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="2"><p class="mc-q">9. Bitacora con 400 pedidos: ¿cuántos eventos se perdieron?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">28</button><button type="button" class="mc-op" data-i="1">367</button><button type="button" class="mc-op" data-i="2">0</button><button type="button" class="mc-op" data-i="3">16</button></div><p class="mc-ex" hidden>Se escribieron los 432.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. En los objetos protegidos de Ada, las esperas se expresan con…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">wait/notify</button><button type="button" class="mc-op" data-i="1">Guardas when en las entries</button><button type="button" class="mc-op" data-i="2">Semáforos</button><button type="button" class="mc-op" data-i="3">Spinlocks</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">11. En C#, el equivalente de notifyAll es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Monitor.Pulse</button><button type="button" class="mc-op" data-i="1">Monitor.PulseAll</button><button type="button" class="mc-op" data-i="2">lock</button><button type="button" class="mc-op" data-i="3">Thread.Join</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">12. Usar notify() con productores y consumidores en un solo wait-set puede…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Mejorar el rendimiento siempre</button><button type="button" class="mc-op" data-i="1">Despertar al tipo equivocado y dejar a todos esperando</button><button type="button" class="mc-op" data-i="2">Romper la exclusión mutua</button><button type="button" class="mc-op" data-i="3">No tiene efecto</button></div><p class="mc-ex" hidden></p></div>
+<nav class="pie"><a class="ant" href="08-interbloqueo.html">← Interbloqueo, inanición y grafos de recursos</a><a href="index.html">Índice</a><a class="sig" href="10-mensajes.html">Concurrencia por pasaje de mensajes →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

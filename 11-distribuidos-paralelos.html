@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Algoritmos distribuidos y paralelos · Balanceo de carga · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad I-IV · TP 5</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li class=actual><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">11 · Unidad I-IV · TP 5</p>
+<h1>Algoritmos distribuidos y paralelos · Balanceo de carga</h1>
+<p class="bajada">Speedup y Amdahl, descomposición, relojes lógicos, consistencia eventual, HAProxy y VRRP. TP 5 resuelto.</p>
+<div class="caja add"><p class="caja-t">Qué parte es del plan y qué parte es del TP 5</p><p>El plan pide «Desarrollo de algoritmos concurrentes, distribuidos y paralelos». El TP 5 (balanceo de carga con HAProxy) cubre la parte distribuida con un caso real. Las secciones 1 y 2 (métricas de paralelismo, metodología de diseño y relojes lógicos) se agregaron para completar el tema.</p></div>
+
+<h2>1. Algoritmos paralelos</h2>
+<h3>Métricas</h3>
+<ul>
+<li><b>Speedup:</b> S(p) = T(1) / T(p). Ideal: S(p) = p.</li>
+<li><b>Eficiencia:</b> E(p) = S(p) / p. Mide qué fracción del tiempo de los p procesadores es trabajo útil.</li>
+<li><b>Ley de Amdahl:</b> si una fracción <i>f</i> del programa es secuencial, S(p) ≤ 1 / (f + (1 − f)/p), y nunca supera 1/f aunque haya infinitos procesadores.</li>
+<li><b>Ley de Gustafson:</b> si el problema crece con p, la parte paralela crece y el speedup escalado ≈ p − f·(p − 1).</li>
+<li><b>Trabajo y camino crítico:</b> T₁ = suma de todas las operaciones; T∞ = camino crítico del grafo de precedencia (página 03). Paralelismo máximo = T₁ / T∞. En el polinomio: 11 ms / 7 ms ≈ 1,57.</li>
+</ul>
+<h3>Cómo diseñar un algoritmo paralelo (metodología PCAM de Foster)</h3>
+<ol>
+<li><b>Partición:</b> dividir en tareas finas, por datos (cada tarea una porción del arreglo) o por funciones (cada tarea una etapa).</li>
+<li><b>Comunicación:</b> qué datos necesita cada tarea de otras. Es el grafo de precedencia / Bernstein.</li>
+<li><b>Aglomeración:</b> agrupar tareas finas en más gruesas para reducir el costo de coordinar.</li>
+<li><b>Mapeo:</b> asignar tareas a procesadores balanceando la carga (¡el mismo problema que un balanceador!).</li>
+</ol>
+<p><b>Paralelismo de datos</b> (la misma operación sobre muchos datos) vs <b>paralelismo de tareas</b> (operaciones distintas a la vez, como S1-S2 y S3 del polinomio). Patrones: map, reduce, pipeline (la llamada de voz del TP 6), divide y vencerás, maestro-trabajadores (el gateway del TP 7).</p>
+<pre class="codigo" data-lang="java"><code>// Reducción paralela: suma de un arreglo con divide y vencerás (Fork/Join)
+class Suma extends RecursiveTask&lt;Long&gt; {
+    final long[] a; final int desde, hasta;
+    Suma(long[] a, int d, int h) { this.a = a; desde = d; hasta = h; }
+    protected Long compute() {
+        if (hasta - desde &lt;= 10_000) {                 // aglomeración: caso base grueso
+            long s = 0; for (int i = desde; i &lt; hasta; i++) s += a[i]; return s;
+        }
+        int m = (desde + hasta) / 2;
+        Suma izq = new Suma(a, desde, m), der = new Suma(a, m, hasta);
+        izq.fork();                                    // cobegin
+        long r = der.compute();
+        return r + izq.join();                         // coend
+    }
+}
+long total = ForkJoinPool.commonPool().invoke(new Suma(datos, 0, datos.length));
+// Equivalente: Arrays.stream(datos).parallel().sum()</code></pre>
+<p>Cada mitad escribe solo su resultado local (Bernstein: no hay W compartidos), y la suma final espera a ambas (<code>join</code> = unión del grafo). Trabajo O(n), camino crítico O(log n).</p>
+
+<h2>2. Algoritmos distribuidos</h2>
+<p>Un sistema distribuido agrega tres dificultades a la concurrencia:</p>
+<ul>
+<li><b>Sin memoria compartida:</b> todo es pasaje de mensajes (página 10).</li>
+<li><b>Sin reloj global:</b> no se puede decidir el orden de eventos de distintas máquinas mirando la hora.</li>
+<li><b>Fallos parciales:</b> un nodo o la red pueden fallar mientras el resto sigue; no se distingue «lento» de «caído».</li>
+</ul>
+<h3>Relojes lógicos de Lamport</h3>
+<p>Cada proceso lleva un contador C. Antes de cada evento local, C := C + 1. Al enviar, adjunta C. Al recibir un mensaje con marca t: C := max(C, t) + 1. Garantiza: si a sucede antes que b, entonces C(a) &lt; C(b). (La recíproca no vale: para eso están los relojes vectoriales.)</p>
+<h3>Consistencia</h3>
+<p><b>Fuerte:</b> todos ven las escrituras en el mismo orden, como si hubiera una sola copia (requiere coordinación: consenso, quórum). <b>Eventual:</b> si dejan de llegar cambios, las réplicas terminan iguales, pero mientras tanto pueden diferir. El TP 5 lo muestra con los <code>peers</code> de HAProxy.</p>
+<h3>Cerebro dividido (split brain)</h3>
+<p>Si se corta la comunicación entre dos nodos que siguen vivos, ambos pueden creerse los únicos y tomar el recurso (la IP virtual): se viola la exclusión mutua distribuida. Se evita con un árbitro o <b>quórum</b> (solo el lado con mayoría actúa), una red dedicada para los anuncios y <b>fencing</b> (apagar al nodo que perdió).</p>
+
+<h2>3. TP 5 resuelto: balanceo de carga con HAProxy</h2>
+<div class="caja tp"><p class="caja-t">Consigna del TP 5 · Presentación de alumnos</p><p>Preparar una presentación sobre un tema pactado con la cátedra. Tema propuesto: <b>Balanceo de carga en redes: el reparto de pedidos como problema de concurrencia, con HAProxy como ejemplo</b>. 22 diapositivas, unos 30 minutos, con demo de dos HAProxy y tres servidores Python en Ubuntu.</p></div>
+
+<h3>El balanceador</h3>
+<p>Un servidor es un recurso compartido de capacidad limitada. Escalar <b>verticalmente</b> (máquina más grande) tiene techo y sigue siendo un único punto de falla; escalar <b>horizontalmente</b> requiere algo que reparta. El balanceador recibe las conexiones en una dirección pública y: (1) <b>reparte</b>, (2) <b>controla la salud</b> (saca de la rueda al que no responde), (3) <b>limita</b> los pedidos simultáneos por servidor y (4) <b>mantiene la sesión</b> (afinidad).</p>
+<div class="tabla"><table>
+<tr><th></th><th>Capa 4 (TCP/UDP)</th><th>Capa 7 (HTTP)</th></tr>
+<tr><td>Ve</td><td>IP y puertos, no el contenido.</td><td>Ruta, encabezados, cookies.</td></tr>
+<tr><td>Decide</td><td>Una vez por conexión.</td><td>Pedido por pedido.</td></tr>
+<tr><td>Costo</td><td>Muy rápido, cualquier protocolo.</td><td>Más caro: interpreta el protocolo.</td></tr>
+<tr><td>Ejemplos</td><td>LVS, HAProxy <code>mode tcp</code></td><td>HAProxy <code>mode http</code>, nginx, Envoy</td></tr>
+</table></div>
+<div class="tabla"><table>
+<tr><th>Algoritmo</th><th>Idea</th><th>Cuándo</th></tr>
+<tr><td>Round robin</td><td>1, 2, 3, 1, 2, 3…</td><td>Pedidos de duración parecida.</td></tr>
+<tr><td>Ponderado</td><td>Parte proporcional al peso.</td><td>Servidores de distinta capacidad.</td></tr>
+<tr><td>Menos conexiones</td><td>Al que tenga menos pedidos en curso.</td><td>Duración muy variable.</td></tr>
+<tr><td>Hash del origen</td><td>Función de la IP o de un dato del cliente.</td><td>Afinidad sin tabla.</td></tr>
+<tr><td>Primero disponible</td><td>Llena uno antes de pasar al siguiente.</td><td>Concentrar carga para apagar servidores (provoca inanición a propósito).</td></tr>
+</table></div>
+
+<h3>Relación con la materia</h3>
+<ul>
+<li><b>Concurrencia y paralelismo:</b> un hilo del balanceador intercala miles de conexiones con un <b>bucle de eventos</b> (concurrencia sin paralelismo); dos hilos en varios núcleos, o los tres backends, corren en paralelo.</li>
+<li><b>Bernstein entre pedidos:</b> <code>GET /producto/7</code> y <code>GET /producto/9</code> solo leen el catálogo: las tres intersecciones son vacías, pueden ir a cualquier servidor en paralelo. <code>POST /carrito</code> y <code>GET /carrito</code>: W(P1) ∩ R(P2) = {carrito}, dependencia de flujo → mismo servidor y en orden.</li>
+<li><b>Hilos vs bucle de eventos:</b> el backend usa un hilo por pedido; el balanceador, pocos hilos con event loop, porque miles de hilos esperando gastan memoria (una pila cada uno) y cambios de contexto.</li>
+<li><b>Semáforo contador:</b> <code>server srv1 … maxconn 1</code> = semáforo con N permisos; llega un pedido → wait (si no hay, a la cola); termina → signal (pasa el primero); <code>timeout queue</code> = espera acotada con 503.</li>
+<li><b>Exclusión mutua en el backend:</b> los contadores del servidor Python se modifican dentro de <code>with candado</code>.</li>
+</ul>
+<pre class="codigo" data-lang="python (backend.py del TP 5)"><code>estado = {&quot;total&quot;: 0, &quot;en_vuelo&quot;: 0, &quot;maximo_en_vuelo&quot;: 0}
+candado = threading.Lock()
+
+def entrar():
+    with candado:                         # sección crítica
+        estado[&quot;total&quot;] += 1
+        estado[&quot;en_vuelo&quot;] += 1           # leer-sumar-escribir: sin el Lock se pierden incrementos
+        if estado[&quot;en_vuelo&quot;] &gt; estado[&quot;maximo_en_vuelo&quot;]:
+            estado[&quot;maximo_en_vuelo&quot;] = estado[&quot;en_vuelo&quot;]
+        return estado[&quot;total&quot;], estado[&quot;en_vuelo&quot;], estado[&quot;maximo_en_vuelo&quot;]
+
+def salir():
+    with candado:
+        estado[&quot;en_vuelo&quot;] -= 1</code></pre>
+<h3>Las seis pruebas y sus resultados</h3>
+<div class="tabla"><table>
+<tr><th>Prueba</th><th>Concepto</th><th>Resultado medido</th></tr>
+<tr><td>1. Reparto</td><td>Round robin</td><td>2, 2, 2 por servidor en lb1 y lo mismo en lb2.</td></tr>
+<tr><td>2. Cola de espera</td><td>Semáforo contador con cola</td><td>9 pedidos lentos, 3 permisos: <b>tres tandas</b> a ~2 s, ~4 s y ~6 s; <code>qmax=6</code>.</td></tr>
+<tr><td>3. Sesión compartida</td><td>Estado replicado por mensajes</td><td>ana → srv1 y juan → srv2 por lb1 <b>y</b> por lb2; las dos tablas tienen las mismas entradas.</td></tr>
+<tr><td>4. Contador compartido</td><td>Límite de tasa sumado entre nodos</td><td>Regla: más de 20 pedidos en 10 s → 429. lb1: doce 200; lb2: ocho 200 y cuatro 429. Ambas tablas con <code>http_req_rate = 24</code>.</td></tr>
+<tr><td>5. Interbloqueo</td><td>Espera circular (Coffman)</td><td><code>/lento</code> 2 s; <code>/anidado</code> 503 a los 8 s (página 08).</td></tr>
+<tr><td>6. Inanición</td><td>Política de asignación</td><td><code>first</code>: 6, 6, 0 (srv3 sin trabajo). <code>roundrobin</code>: 4, 4, 4.</td></tr>
+</table></div>
+<h3>Redundancia del balanceador con VRRP</h3>
+<p>Con keepalived, la IP virtual (p. ej. 10.0.0.100) la tiene el balanceador de mayor prioridad (A: 150, B: 100). A envía anuncios cada 1 s; si dejan de llegar, B toma la dirección en 3 o 4 s. Solo uno la tiene a la vez: es <b>exclusión mutua distribuida</b> sobre la IP. Si se corta la comunicación pero ambos siguen vivos: <b>cerebro dividido</b>. (Se explicó con diagrama y configuración de referencia; no entró en la demo porque requiere dos máquinas.)</p>
+
+<div class="ejercicio"><p class="ej-t">Preguntas de la defensa del TP 5 (con respuesta)</p><details><summary>Ver resolución</summary><div class="sol">
+<p><b>¿La tabla compartida garantiza exclusión mutua entre los dos balanceadores?</b> No. Cada uno modifica su copia bajo exclusión mutua, pero la copia al otro es asíncrona. Si dos pedidos de un cliente nuevo llegan a la vez, uno a cada balanceador, cada uno puede elegir un servidor distinto antes de enterarse: <b>condición de carrera</b>. Consistencia eventual: alcanza para una sesión web, no para un saldo bancario.</p>
+<p><b>¿Los dos balanceadores comparten el límite por servidor?</b> No: cada uno cuenta sus propios permisos. Con <code>maxconn 1</code> en cada uno, srv1 llegó a atender dos pedidos a la vez. El límite real es la <b>suma</b> de los límites de todos los balanceadores.</p>
+<p><b>¿El límite por servidor es realmente un semáforo?</b> Se comporta como uno contador: N permisos, wait o cola, signal al terminar. Diferencias: la espera está acotada por <code>timeout queue</code> y la cola es del backend, así que el pedido toma el primer servidor que se libere.</p>
+<p><b>¿Cómo se previene el interbloqueo de la prueba 5 en vez de cortarlo por tiempo?</b> Rompiendo una condición de Coffman: permisos separados para llamadas internas (espera circular) o no retener el permiso mientras se espera (retención y espera). El timeout detecta y rompe: es recuperación.</p>
+<p><b>¿Puede haber inanición con round robin?</b> Entre servidores sanos, no. Para los pedidos, la cola es FIFO; pero un pedido puede superar <code>timeout queue</code> y recibir 503: espera acotada a propósito, mejor fallar rápido que esperar indefinidamente.</p>
+<p><b>¿Qué pasa si se cae lb1 en medio de un pedido?</b> Las conexiones abiertas en lb1 se pierden y el cliente reintenta. Las nuevas llegan a lb2, que toma la IP en 3-4 s; como la tabla de sesiones estaba replicada, cada cliente sigue yendo a su servidor.</p>
+<p><b>¿Round robin o menos conexiones?</b> Round robin si los pedidos duran parecido; menos conexiones si la duración varía mucho.</p></div></details></div>
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 11.1 · Amdahl</p><p>Un programa tarda 100 s; 20 s son secuenciales. (a) ¿Speedup con 4 núcleos? (b) ¿Máximo posible? (c) ¿Eficiencia con 4?</p><details><summary>Ver resolución</summary><div class="sol"><p>f = 0,2. (a) S(4) = 1 / (0,2 + 0,8/4) = 1 / 0,4 = <b>2,5</b> (40 s). (b) 1/f = <b>5</b>. (c) E = 2,5 / 4 = <b>62,5 %</b>.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 11.2 · Relojes de Lamport</p><p>P1: evento a, envía m1 a P2, evento b. P2: evento c, recibe m1, envía m2 a P3. P3: recibe m2, evento d. Todos los relojes empiezan en 0. Asigná marcas.</p><details><summary>Ver resolución</summary><div class="sol"><p>P1: a = 1, send m1 = 2 (viaja con 2), b = 3. P2: c = 1, receive m1 = max(1, 2) + 1 = 3, send m2 = 4. P3: receive m2 = max(0, 4) + 1 = 5, d = 6. Se ve que a → m1 → m2 → d tiene marcas crecientes; b (3) y c (1) son concurrentes aunque 1 &lt; 3.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 11.3 · Elegir el algoritmo</p><p>(a) Un servicio de video donde cada pedido dura entre 1 s y 10 min. (b) Un carrito de compras guardado en memoria de cada servidor. (c) Un cluster nocturno donde se quiere apagar máquinas ociosas.</p><details><summary>Ver resolución</summary><div class="sol"><p>(a) Menos conexiones. (b) Afinidad de sesión (cookie o tabla) o hash del cliente; mejor aún, guardar el carrito fuera del servidor. (c) Primero disponible (<code>first</code>), aceptando que los últimos servidores queden sin trabajo.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="14"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. Amdahl: f = 0,2 secuencial, 4 núcleos. Speedup:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">4</button><button type="button" class="mc-op" data-i="1">2,5</button><button type="button" class="mc-op" data-i="2">5</button><button type="button" class="mc-op" data-i="3">3,2</button></div><p class="mc-ex" hidden>1/(0,2+0,8/4).</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Amdahl: f = 0,2. Speedup máximo con infinitos núcleos:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Infinito</button><button type="button" class="mc-op" data-i="1">5</button><button type="button" class="mc-op" data-i="2">10</button><button type="button" class="mc-op" data-i="3">2</button></div><p class="mc-ex" hidden>1/f.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. Eficiencia = …</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">T(1)/T(p)</button><button type="button" class="mc-op" data-i="1">Speedup / p</button><button type="button" class="mc-op" data-i="2">p / Speedup</button><button type="button" class="mc-op" data-i="3">T(p)/T(1)</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="2"><p class="mc-q">4. Lamport: al recibir un mensaje con marca t, C := …</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">t</button><button type="button" class="mc-op" data-i="1">C + 1</button><button type="button" class="mc-op" data-i="2">max(C, t) + 1</button><button type="button" class="mc-op" data-i="3">min(C, t)</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. Si a sucede antes que b, los relojes de Lamport garantizan…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">C(a) &gt; C(b)</button><button type="button" class="mc-op" data-i="1">C(a) &lt; C(b)</button><button type="button" class="mc-op" data-i="2">C(a) = C(b)</button><button type="button" class="mc-op" data-i="3">Nada</button></div><p class="mc-ex" hidden>La recíproca no vale.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Consistencia eventual significa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Todos ven lo mismo siempre</button><button type="button" class="mc-op" data-i="1">Las réplicas convergen si dejan de llegar cambios</button><button type="button" class="mc-op" data-i="2">Nunca convergen</button><button type="button" class="mc-op" data-i="3">Hay un líder único</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="0"><p class="mc-q">7. Cerebro dividido es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Dos balanceadores con la IP virtual a la vez por corte de comunicación</button><button type="button" class="mc-op" data-i="1">Un proceso con dos hilos</button><button type="button" class="mc-op" data-i="2">Un deadlock</button><button type="button" class="mc-op" data-i="3">Un algoritmo de reparto</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. Balanceador de capa 4 decide…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Pedido por pedido según URL</button><button type="button" class="mc-op" data-i="1">Una vez por conexión según IP y puerto</button><button type="button" class="mc-op" data-i="2">Según cookies</button><button type="button" class="mc-op" data-i="3">Según el cuerpo</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. Pedidos de duración muy variable: ¿qué algoritmo?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Round robin</button><button type="button" class="mc-op" data-i="1">Menos conexiones</button><button type="button" class="mc-op" data-i="2">Primero disponible</button><button type="button" class="mc-op" data-i="3">Hash del origen</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. maxconn por servidor se comporta como…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Un mutex</button><button type="button" class="mc-op" data-i="1">Un semáforo contador con cola</button><button type="button" class="mc-op" data-i="2">Un monitor</button><button type="button" class="mc-op" data-i="3">Un reloj lógico</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">11. Prueba 2 del TP 5 (9 pedidos, 3 permisos) mostró…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Todo a los 2 s</button><button type="button" class="mc-op" data-i="1">Tres tandas a ~2, ~4 y ~6 s</button><button type="button" class="mc-op" data-i="2">Errores 503</button><button type="button" class="mc-op" data-i="3">Interbloqueo</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">12. POST /carrito y GET /carrito del mismo cliente:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Cumplen Bernstein</button><button type="button" class="mc-op" data-i="1">Tienen dependencia de flujo: mismo servidor y en orden</button><button type="button" class="mc-op" data-i="2">Pueden ir a cualquier servidor</button><button type="button" class="mc-op" data-i="3">Son WAW</button></div><p class="mc-ex" hidden>W(P1) ∩ R(P2) = {carrito}.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">13. Con VRRP, si el activo deja de anunciarse, la reserva toma la IP en…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Instantáneo</button><button type="button" class="mc-op" data-i="1">3 o 4 segundos</button><button type="button" class="mc-op" data-i="2">1 minuto</button><button type="button" class="mc-op" data-i="3">Nunca</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">14. Dos HAProxy con maxconn 1 cada uno hacia srv1: srv1 puede tener…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">1 pedido</button><button type="button" class="mc-op" data-i="1">Hasta 2 pedidos simultáneos</button><button type="button" class="mc-op" data-i="2">0</button><button type="button" class="mc-op" data-i="3">Ilimitados</button></div><p class="mc-ex" hidden>Cada uno cuenta sus propios permisos.</p></div>
+<nav class="pie"><a class="ant" href="10-mensajes.html">← Concurrencia por pasaje de mensajes</a><a href="index.html">Índice</a><a class="sig" href="12-proyecto-gateway.html">Proyecto integrador: API gateway concurrente →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

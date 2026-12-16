@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interbloqueo, inanición y grafos de recursos · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad IV · TP 5 y 7</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li class=actual><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">08 · Unidad IV · TP 5 y 7</p>
+<h1>Interbloqueo, inanición y grafos de recursos</h1>
+<p class="bajada">Coffman, grafo de asignación de recursos con ejercicios, prevención, evitación, detección, livelock.</p>
+
+<h2>1. Tres formas de no progresar</h2>
+<div class="tabla"><table>
+<tr><th>Problema</th><th>Qué se observa</th><th>Ejemplo</th></tr>
+<tr><td><b>Interbloqueo (deadlock)</b></td><td>Un grupo espera acciones que solo sus propios integrantes pueden realizar. Nadie avanza.</td><td>A retiene X y pide Y; B retiene Y y pide X.</td></tr>
+<tr><td><b>Inanición (starvation)</b></td><td>El sistema progresa, pero un participante nunca accede.</td><td>Los vecinos se alternan y el filósofo del medio nunca come; <code>balance first</code> en el TP 5 deja a srv3 sin trabajo.</td></tr>
+<tr><td><b>Livelock</b></td><td>Los participantes cambian de estado continuamente sin completar su objetivo.</td><td>Dos personas en un pasillo que se corren al mismo lado; dos hilos que sueltan y reintentan a la vez.</td></tr>
+</table></div>
+
+<h2>2. Las cuatro condiciones de Coffman</h2>
+<p>Las cuatro son <b>necesarias</b> para el interbloqueo; basta romper una para prevenirlo.</p>
+<ol>
+<li><b>Exclusión mutua:</b> hay un recurso de uso exclusivo.</li>
+<li><b>Retención y espera:</b> alguien conserva un recurso mientras solicita otro.</li>
+<li><b>Sin expropiación:</b> no se le puede quitar el recurso por la fuerza.</li>
+<li><b>Espera circular:</b> P1 espera algo de P2, P2 de P3, …, Pn de P1.</li>
+</ol>
+
+<h2>3. Grafo de asignación de recursos</h2>
+<p>Nodos de dos tipos: <b>procesos</b> (círculos) y <b>recursos</b> (cuadrados, con su cantidad de instancias). Aristas:</p>
+<ul><li><b>Solicitud:</b> proceso → recurso (lo está pidiendo y espera).</li>
+<li><b>Asignación:</b> recurso → proceso (lo tiene).</li></ul>
+<div class="caja clave"><p class="caja-t">Regla para leerlo</p>
+<p>• Sin ciclo → <b>no</b> hay interbloqueo.<br>• Con ciclo y <b>una instancia</b> por recurso → <b>hay</b> interbloqueo.<br>• Con ciclo y <b>varias instancias</b> → puede haberlo o no: hay que <b>reducir</b> el grafo (simular que terminan los procesos que pueden terminar y liberan lo suyo).</p></div>
+
+<div class="caja add"><p class="caja-t">Por qué esta sección tiene más ejercicios</p><p>El plan pide «Análisis de grafos de procesos y recursos, solución de ejercicios». Los grafos de <b>precedencia</b> están resueltos en los TPs 2 y 4 (páginas 03 y 06). Los grafos de <b>recursos</b> solo aparecen en el resumen, así que acá se agregan ejercicios resueltos, el método de reducción y el algoritmo del banquero.</p></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 8.1 · Ciclo con una instancia</p><svg class="grafo" viewBox="0 0 520 230" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="100.0" y1="60.0" x2="238.0" y2="60.0" class="arista" marker-end="url(#fl)"/>
+<text x="169.0" y="74.0" class="etq">pide</text>
+<line x1="280.0" y1="60.0" x2="418.0" y2="60.0" class="arista" marker-end="url(#fl)"/>
+<text x="349.0" y="74.0" class="etq">asignado</text>
+<line x1="423.4" y1="71.1" x2="278.3" y2="167.8" class="arista" marker-end="url(#fl)"/>
+<text x="345.3" y="115.1" class="etq">pide</text>
+<line x1="243.4" y1="168.9" x2="98.3" y2="72.2" class="arista" marker-end="url(#fl)"/>
+<text x="176.4" y="116.2" class="etq">asignado</text>
+<circle cx="80" cy="60" r="20" class="nodo"/>
+<text x="80" y="65" class="nt">P1</text>
+<rect x="240" y="40" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="260" y="65" class="nt">R1</text>
+<circle cx="440" cy="60" r="20" class="nodo"/>
+<text x="440" y="65" class="nt">P2</text>
+<rect x="240" y="160" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="260" y="185" class="nt">R2</text>
+</svg><p>Cada recurso tiene una sola instancia. ¿Hay interbloqueo?</p><details><summary>Ver resolución</summary><div class="sol"><p><b>Sí.</b> Ciclo P1 → R1 → P2 → R2 → P1. Como cada recurso tiene una sola instancia, P1 espera a P2 (dueño de R1) y P2 espera a P1 (dueño de R2). Se cumplen las cuatro condiciones de Coffman.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 8.2 · Ciclo con varias instancias</p><svg class="grafo" viewBox="0 0 440 240" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="77.9" y1="111.1" x2="180.3" y2="59.8" class="arista" marker-end="url(#fl)"/>
+<line x1="219.8" y1="47.5" x2="338.2" y2="32.7" class="arista" marker-end="url(#fl)"/>
+<line x1="218.3" y1="58.0" x2="339.8" y2="111.2" class="arista" marker-end="url(#fl)"/>
+<line x1="341.7" y1="128.0" x2="220.2" y2="181.2" class="arista" marker-end="url(#fl)"/>
+<line x1="182.1" y1="181.1" x2="79.7" y2="129.8" class="arista" marker-end="url(#fl)"/>
+<line x1="219.8" y1="192.5" x2="338.2" y2="207.3" class="arista" marker-end="url(#fl)"/>
+<circle cx="60" cy="120" r="20" class="nodo"/>
+<text x="60" y="125" class="nt">P1</text>
+<rect x="180" y="30" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="200" y="55" class="nt">R1</text>
+<rect x="180" y="170" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="200" y="195" class="nt">R2</text>
+<circle cx="360" cy="30" r="20" class="nodo"/>
+<text x="360" y="35" class="nt">P2</text>
+<circle cx="360" cy="120" r="20" class="nodo"/>
+<text x="360" y="125" class="nt">P3</text>
+<circle cx="360" cy="210" r="20" class="nodo"/>
+<text x="360" y="215" class="nt">P4</text>
+</svg><p>R1 y R2 tienen <b>2 instancias</b> cada uno. R1 está asignado a P2 y P3; R2 a P1 y P4. P1 pide R1 y P3 pide R2. ¿Hay interbloqueo?</p><details><summary>Ver resolución</summary><div class="sol"><p>Hay un ciclo P1 → R1 → P3 → R2 → P1, pero <b>no</b> hay interbloqueo. <b>Reducción:</b> P2 y P4 no piden nada, pueden terminar. P4 libera una instancia de R2 → se le asigna a P3, que termina y libera R1 y R2 → P1 obtiene R1 y termina. Todos terminan. Con varias instancias, el ciclo es condición necesaria pero no suficiente.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 8.3 · Armar el grafo desde un relato</p><p>P1 tiene R1 y pide R2. P2 tiene R2 y pide R3. P3 tiene R3 y pide R1. Todas las instancias son únicas. Dibujá el grafo y decidí. ¿Cómo lo romperías?</p><details><summary>Ver resolución</summary><div class="sol"><svg class="grafo" viewBox="0 0 520 270" role="img" xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="fl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta"/></marker></defs>
+<line x1="73.8" y1="120.5" x2="134.9" y2="56.0" class="arista" marker-end="url(#fl)"/>
+<text x="111.6" y="99.1" class="etq">asignado</text>
+<line x1="170.0" y1="40.0" x2="348.0" y2="40.0" class="arista" marker-end="url(#fl)"/>
+<text x="259.0" y="54.0" class="etq">pide</text>
+<line x1="383.8" y1="54.5" x2="444.9" y2="119.0" class="arista" marker-end="url(#fl)"/>
+<text x="407.1" y="97.7" class="etq">asignado</text>
+<line x1="446.2" y1="149.5" x2="385.1" y2="214.0" class="arista" marker-end="url(#fl)"/>
+<text x="408.4" y="178.9" class="etq">pide</text>
+<line x1="350.0" y1="230.0" x2="172.0" y2="230.0" class="arista" marker-end="url(#fl)"/>
+<text x="261.0" y="224.0" class="etq">asignado</text>
+<line x1="136.2" y1="215.5" x2="75.1" y2="151.0" class="arista" marker-end="url(#fl)"/>
+<text x="112.9" y="180.3" class="etq">pide</text>
+<circle cx="150" cy="40" r="20" class="nodo"/>
+<text x="150" y="45" class="nt">P1</text>
+<rect x="350" y="20" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="370" y="45" class="nt">R2</text>
+<circle cx="460" cy="135" r="20" class="nodo"/>
+<text x="460" y="140" class="nt">P2</text>
+<rect x="350" y="210" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="370" y="235" class="nt">R3</text>
+<circle cx="150" cy="230" r="20" class="nodo"/>
+<text x="150" y="235" class="nt">P3</text>
+<rect x="40" y="115" width="40" height="40" rx="4" class="nodo rec"/>
+<text x="60" y="140" class="nt">R1</text>
+</svg><p>Ciclo de longitud 3: interbloqueo. Para romperlo: imponer un <b>orden global</b> (todos piden en orden R1 &lt; R2 &lt; R3: P3 debería pedir R1 antes que R3, así no podría retener R3 mientras espera R1), o pedir todo junto (romper retención y espera), o expropiar a una víctima.</p></div></details></div>
+
+<h2>4. Qué hacer con el interbloqueo</h2>
+<div class="tabla"><table>
+<tr><th>Estrategia</th><th>Idea</th><th>Ejemplo</th></tr>
+<tr><td><b>Prevención</b></td><td>Diseñar para que una condición de Coffman nunca se cumpla.</td><td>Orden global de locks; pedir todo junto; filósofos con <code>mesa = 4</code>; en el TP 7, ningún hilo retiene el monitor mientras pide un permiso.</td></tr>
+<tr><td><b>Evitación</b></td><td>Conceder un pedido solo si el sistema queda en un <b>estado seguro</b>.</td><td>Algoritmo del banquero.</td></tr>
+<tr><td><b>Detección y recuperación</b></td><td>Dejar que ocurra, detectarlo (ciclo / reducción) y romperlo: abortar, expropiar, timeout.</td><td><code>timeout queue</code> en el TP 5: corta la espera con 503. Es recuperación, no prevención.</td></tr>
+<tr><td><b>Ignorarlo</b></td><td>«Algoritmo del avestruz»: si es rarísimo y caro de evitar.</td><td>Muchos SO de propósito general.</td></tr>
+</table></div>
+
+<div class="caja add"><p class="caja-t">Algoritmo del banquero (evitación)</p><p>Cada proceso declara su <b>máximo</b>. Un estado es <b>seguro</b> si existe un orden en el que todos pueden terminar: buscar un proceso cuya necesidad (máx − asignado) ≤ disponible, simular que termina y devuelve todo, repetir. Si el pedido llevaría a un estado inseguro, se lo hace esperar.</p></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 8.4 · Banquero con un tipo de recurso</p><p>12 instancias en total. P0: máx 10, asignado 5. P1: máx 4, asignado 2. P2: máx 9, asignado 2. (a) ¿Es seguro? (b) P2 pide 1 más: ¿se concede?</p><details><summary>Ver resolución</summary><div class="sol"><p>(a) Disponible = 12 − 9 = 3. Necesidades: P0 5, P1 2, P2 7. P1 (2 ≤ 3) termina → disponible 5. P0 (5 ≤ 5) → 10. P2 (7 ≤ 10) → 12. Secuencia segura <b>⟨P1, P0, P2⟩</b>: estado seguro.</p><p>(b) Si se concede: disponible 2, P2 necesita 6. P1 (2 ≤ 2) → disponible 4. P0 necesita 5 &gt; 4 y P2 necesita 6 &gt; 4: nadie más puede terminar. Estado <b>inseguro</b>: el pedido se posterga aunque haya instancias libres.</p></div></details></div>
+
+<h2>5. En los trabajos prácticos</h2>
+
+<div class="caja tp"><p class="caja-t">TP 5 · Prueba 5: interbloqueo por espera circular en HAProxy</p><p>srv1 con un único permiso (<code>maxconn 1</code>). El pedido A a <code>/anidado</code> toma el permiso y, para responder, pide <code>/lento</code> al <b>mismo</b> balanceador, que necesita el permiso que A retiene.</p>
+<ul><li>✓ Exclusión mutua: el permiso es de uno solo.</li><li>✓ Retención y espera: A conserva el permiso mientras espera a B.</li><li>✓ Sin expropiación: el balanceador no le quita el permiso a A.</li><li>✓ Espera circular: A espera a B y B espera el permiso de A.</li></ul>
+<p><b>Medido:</b> <code>/lento</code> solo responde en 2 s; <code>/anidado</code> recibe un 503 a los <b>8 s</b>, cuando vence <code>timeout queue</code>. <b>Prevención real:</b> dar a las llamadas internas su propio conjunto de permisos (rompe la espera circular) o responder de forma asíncrona sin retener el permiso.</p></div>
+<div class="caja tp"><p class="caja-t">TP 5 · Prueba 6: inanición según el algoritmo</p><p>12 pedidos, 4 simultáneos. Con <code>balance first</code>: srv1 6, srv2 6, <b>srv3 nunca recibe trabajo</b>. Con <code>roundrobin</code>: 4, 4, 4. Los permisos y la cola son los mismos: <b>la equidad depende de la política de asignación</b>, no del mecanismo. (A veces la inanición es deseada: concentrar carga para apagar servidores.)</p></div>
+<div class="caja tp"><p class="caja-t">TP 7 · Por qué el gateway no se interbloquea</p><p><code>elegir()</code> termina y suelta el monitor <b>antes</b> de pedir un permiso; <code>vivosDespuesDe()</code> devuelve una copia y los <code>tryAcquire</code> ocurren fuera del monitor. Sin retención y espera, no puede formarse la espera circular. Contra la inanición: <code>Semaphore(2, true)</code> atiende en orden de llegada. Progreso: todas las esperas tienen límite (3 s y 6 s) y terminan en 503.</p></div>
+<h2>Ejercicios extra</h2>
+<div class="ejercicio"><p class="ej-t">Extra 8.5 · Transferencias bancarias</p><p><code>transferir(a, b)</code> hace <code>lock(a); lock(b); …</code>. Un hilo transfiere de X a Y y otro de Y a X. ¿Qué puede pasar y cómo se arregla?</p><details><summary>Ver resolución</summary><div class="sol"><p>Interbloqueo: el primero toma X y espera Y; el segundo toma Y y espera X. Arreglo: tomar siempre primero la cuenta de <b>menor id</b> (orden global), o usar <code>tryLock</code> con timeout y reintentar con espera aleatoria (evitando livelock).</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Extra 8.6 · ¿Inanición sin interbloqueo?</p><details><summary>Ver resolución</summary><div class="sol"><p>Sí. Ejemplos: filósofos que se alternan; lectores que nunca dejan entrar a un escritor; <code>balance first</code> con srv3. Hay progreso global pero no individual.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="13"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. Las condiciones de Coffman son…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Suficientes</button><button type="button" class="mc-op" data-i="1">Necesarias</button><button type="button" class="mc-op" data-i="2">Opcionales</button><button type="button" class="mc-op" data-i="3">Solo para filósofos</button></div><p class="mc-ex" hidden>Basta romper una.</p></div>
+<div class="mc" data-c="2"><p class="mc-q">2. ¿Cuál NO es una condición de Coffman?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Exclusión mutua</button><button type="button" class="mc-op" data-i="1">Retención y espera</button><button type="button" class="mc-op" data-i="2">Espera acotada</button><button type="button" class="mc-op" data-i="3">Espera circular</button></div><p class="mc-ex" hidden>La cuarta es sin expropiación.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. En un grafo de recursos, la arista proceso → recurso indica…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Asignación</button><button type="button" class="mc-op" data-i="1">Solicitud</button><button type="button" class="mc-op" data-i="2">Liberación</button><button type="button" class="mc-op" data-i="3">Precedencia</button></div><p class="mc-ex" hidden>Recurso → proceso es asignación.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. Ciclo con una instancia por recurso implica…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Nada</button><button type="button" class="mc-op" data-i="1">Interbloqueo</button><button type="button" class="mc-op" data-i="2">Inanición</button><button type="button" class="mc-op" data-i="3">Livelock</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. Ciclo con varias instancias por recurso…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Siempre interbloqueo</button><button type="button" class="mc-op" data-i="1">Puede o no haber interbloqueo: hay que reducir</button><button type="button" class="mc-op" data-i="2">Nunca interbloqueo</button><button type="button" class="mc-op" data-i="3">Es imposible</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. El algoritmo del banquero es una estrategia de…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Prevención</button><button type="button" class="mc-op" data-i="1">Evitación</button><button type="button" class="mc-op" data-i="2">Detección</button><button type="button" class="mc-op" data-i="3">Ignorar</button></div><p class="mc-ex" hidden>Solo concede si queda en estado seguro.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. timeout queue en HAProxy frente al interbloqueo es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Prevención</button><button type="button" class="mc-op" data-i="1">Recuperación (lo corta por tiempo)</button><button type="button" class="mc-op" data-i="2">Evitación</button><button type="button" class="mc-op" data-i="3">Ignorarlo</button></div><p class="mc-ex" hidden>Responde 503 a los 8 s.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. En la prueba 5 del TP 5, /anidado recibe…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">200 en 2 s</button><button type="button" class="mc-op" data-i="1">503 a los 8 s</button><button type="button" class="mc-op" data-i="2">429</button><button type="button" class="mc-op" data-i="3">Nunca responde</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. Con balance first (prueba 6), srv3…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Recibe 4 pedidos</button><button type="button" class="mc-op" data-i="1">Nunca recibe trabajo</button><button type="button" class="mc-op" data-i="2">Se cae</button><button type="button" class="mc-op" data-i="3">Recibe todo</button></div><p class="mc-ex" hidden>Inanición por la política de asignación.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. Inanición sin interbloqueo es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Imposible</button><button type="button" class="mc-op" data-i="1">Posible</button><button type="button" class="mc-op" data-i="2">Lo mismo</button><button type="button" class="mc-op" data-i="3">Solo con mensajes</button></div><p class="mc-ex" hidden>Hay progreso global pero no individual.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">11. Dos hilos que sueltan y reintentan a la vez sin avanzar muestran…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Deadlock</button><button type="button" class="mc-op" data-i="1">Livelock</button><button type="button" class="mc-op" data-i="2">Inversión de prioridad</button><button type="button" class="mc-op" data-i="3">Carrera</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">12. ¿Por qué no se interbloquea el gateway del TP 7?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Usa un solo lock</button><button type="button" class="mc-op" data-i="1">Ningún hilo retiene un mecanismo mientras espera otro</button><button type="button" class="mc-op" data-i="2">Por el GIL</button><button type="button" class="mc-op" data-i="3">Por suerte</button></div><p class="mc-ex" hidden>Se rompe retención y espera.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">13. Banquero: 12 instancias, asignado 5/2/2, máximos 10/4/9. ¿Secuencia segura?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">P0, P1, P2</button><button type="button" class="mc-op" data-i="1">P1, P0, P2</button><button type="button" class="mc-op" data-i="2">P2, P1, P0</button><button type="button" class="mc-op" data-i="3">No hay</button></div><p class="mc-ex" hidden></p></div>
+<nav class="pie"><a class="ant" href="07-problemas-clasicos.html">← Problemas clásicos de sincronización</a><a href="index.html">Índice</a><a class="sig" href="09-monitores.html">Monitores y objetos protegidos →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

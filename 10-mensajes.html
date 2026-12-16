@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concurrencia por pasaje de mensajes · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad IV</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li class=actual><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">10 · Unidad IV</p>
+<h1>Concurrencia por pasaje de mensajes</h1>
+<p class="bajada">send y receive, síncrono y asíncrono, buzones, rendezvous, RPC, canales y la barbería con mensajes.</p>
+
+<h2>1. Memoria compartida vs pasaje de mensajes</h2>
+<p>En <b>memoria compartida</b>, todos acceden al mismo estado y acuerdan cómo protegerlo (semáforos, monitores). En el <b>pasaje de mensajes</b>, cada proceso tiene su propio estado y se comunican con <code>send</code> y <code>receive</code>. El mensaje <b>transporta datos y sincroniza</b> a la vez: no se puede recibir algo que todavía no se envió (el envío sucede antes que la recepción).</p>
+<p>Es el modelo natural de los sistemas <b>distribuidos</b> (no hay memoria común) y también se usa dentro de una máquina para evitar compartir estado (actores, canales de Go, colas).</p>
+
+<h2>2. Dimensiones de diseño</h2>
+<div class="tabla"><table>
+<tr><th>Dimensión</th><th>Opciones</th></tr>
+<tr><td><b>Nombrado</b></td><td><b>Directo:</b> <code>send(P, m)</code>, <code>receive(Q, m)</code>, se nombra al proceso. <b>Indirecto:</b> mediante un <b>buzón</b>, puerto o canal que varios pueden usar.</td></tr>
+<tr><td><b>Envío</b></td><td><b>Síncrono</b> (encuentro, rendezvous): el emisor espera a que el receptor lo tome. <b>Asíncrono:</b> el emisor sigue cuando el canal acepta el mensaje; un buzón <b>acotado</b> puede llenarse y obligarlo a esperar.</td></tr>
+<tr><td><b>Recepción</b></td><td><b>Bloqueante:</b> espera hasta recibir. <b>No bloqueante:</b> informa que no hay mensaje. <b>Con timeout.</b></td></tr>
+<tr><td><b>Capacidad del canal</b></td><td>Cero (síncrono puro), acotada (productor-consumidor), ilimitada (el emisor nunca espera, la memoria sí se agota).</td></tr>
+<tr><td><b>Patrón</b></td><td>Unidireccional, petición-respuesta, difusión (broadcast), publicación-suscripción.</td></tr>
+</table></div>
+
+<div class="caja clave"><p class="caja-t">Qué acredita un envío</p><p>Con envío asíncrono, que <code>send</code> retorne solo prueba que el mensaje se entregó al canal. Si el emisor necesita saber que se procesó, tiene que <b>recibir una confirmación</b>. En la barbería: «el envío inicial por sí solo acredita únicamente el envío».</p></div>
+
+<h2>3. Encuentro (rendezvous) y llamada remota</h2>
+<p>En un <b>rendezvous</b> el que llama queda bloqueado hasta que el servidor acepta la llamada, ejecuta el cuerpo y responde. En Ada, las <b>tareas</b> ofrecen <b>entries</b> y el servidor las acepta con <code>accept</code>; <code>select</code> con guardas permite elegir entre varias.</p>
+<pre class="codigo" data-lang="ada"><code>task Contador is
+   entry Incrementar;
+   entry Leer (V : out Integer);
+end Contador;
+
+task body Contador is
+   N : Integer := 0;               -- estado privado de la tarea: nadie más lo toca
+begin
+   loop
+      select
+         accept Incrementar do N := N + 1; end Incrementar;
+      or
+         accept Leer (V : out Integer) do V := N; end Leer;
+      or
+         terminate;
+      end select;
+   end loop;
+end Contador;</code></pre>
+<p>No hay carrera sobre <code>N</code>: solo la tarea servidora lo toca y atiende una entrada por vez. El <b>proceso servidor</b> reemplaza al mutex.</p>
+<p>Una <b>llamada a procedimiento remoto (RPC)</b> envía una solicitud para ejecutar una operación en otro proceso (posiblemente en otra máquina) y espera el resultado: es un rendezvous sobre la red. Java RMI, gRPC y una llamada HTTP petición-respuesta (como el gateway del TP 7 hacia sus backends) son RPC.</p>
+
+<div class="caja add"><p class="caja-t">Pascal-FC, CSP y canales</p><p>Pascal-FC también tiene <b>canales síncronos</b> al estilo CSP (Hoare, 1978): <code>c ! x</code> envía y <code>c ? y</code> recibe; ambos se bloquean hasta encontrarse. <code>select</code> con <code>when</code> elige entre varias comunicaciones posibles (comandos con guarda de Dijkstra).</p><pre class="codigo" data-lang="pascal-fc"><code>program canal;
+var c: channel of integer;
+process productor;
+var i: integer;
+begin
+  for i := 1 to 5 do c ! i          { envío síncrono }
+end;
+process consumidor;
+var v, k: integer;
+begin
+  for k := 1 to 5 do begin c ? v; writeln(v) end
+end;
+begin
+  cobegin productor; consumidor coend
+end.</code></pre></div>
+
+<h2>4. Productor-consumidor con mensajes en Java</h2>
+<p>Una <code>BlockingQueue</code> es un buzón acotado: <code>put</code> es un envío asíncrono que bloquea si el buzón está lleno; <code>take</code> es una recepción bloqueante.</p>
+<pre class="codigo" data-lang="java"><code>BlockingQueue&lt;String&gt; buzon = new ArrayBlockingQueue&lt;&gt;(10);
+
+Thread productor = new Thread(() -&gt; {
+    try {
+        for (int i = 0; i &lt; 100; i++) buzon.put(&quot;pedido &quot; + i);
+        buzon.put(&quot;FIN&quot;);                        // mensaje de terminación (poison pill)
+    } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+});
+
+Thread consumidor = new Thread(() -&gt; {
+    try {
+        for (String m = buzon.take(); !m.equals(&quot;FIN&quot;); m = buzon.take()) procesar(m);
+    } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+});</code></pre>
+<p>No hay <code>synchronized</code> en el código de usuario: la sincronización está dentro del buzón. <code>SynchronousQueue</code> es un canal de capacidad cero (rendezvous puro). <code>offer(x, tiempo)</code> y <code>poll(tiempo)</code> dan espera acotada.</p>
+
+<h2>5. La barbería con mensajes</h2>
+<pre class="codigo" data-lang="pseudocódigo"><code>// Cliente
+send(encargado, Solicitud(id))
+r = receive(miBuzon)
+if r == SIN_LUGAR: irse()
+else:
+    receive(miBuzon)          // &quot;pasá&quot;: me toca
+    recibir_corte()
+    receive(miBuzon)          // &quot;terminado&quot; (si necesito saberlo)
+
+// Encargado (único dueño de la sala: no hay mutex)
+cola = []
+loop
+    select
+      m = receive(solicitudes) -&gt;
+          if len(cola) == N: send(m.id, SIN_LUGAR)
+          else: cola.append(m.id); send(m.id, ACEPTADA)
+      barbero_libre and cola no vacía -&gt;
+          send(cola.pop(0), PASA) ...</code></pre>
+<p>El estado (la sala) tiene un único dueño, el encargado, así que la exclusión mutua es gratis. El orden FIFO es explícito en su cola.</p>
+
+<div class="caja tp"><p class="caja-t">En los TPs</p><ul><li><b>TP 5:</b> los dos HAProxy no comparten memoria; sincronizan la tabla de sesiones y el contador de tasa por <code>peers</code>, enviando cada alta o cambio al otro. Es pasaje de mensajes asíncrono → <b>consistencia eventual</b> (página 11).</li><li><b>TP 5:</b> VRRP: el balanceador activo envía anuncios cada 1 s; si la reserva deja de recibirlos, toma la IP virtual. La <b>ausencia</b> de mensajes es la señal.</li><li><b>TP 7:</b> el gateway habla con los backends por HTTP: petición-respuesta (RPC) con espera acotada; el chequeo de salud es un mensaje periódico a <code>/salud</code>.</li></ul></div>
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 10.1 · Exclusión mutua con mensajes</p><p>Sin memoria compartida, ¿cómo garantizás que solo un proceso use la impresora a la vez?</p><details><summary>Ver resolución</summary><div class="sol"><p>Con un <b>proceso servidor</b> dueño de la impresora: los clientes le mandan sus trabajos y él los imprime de a uno. Alternativa: un <b>token</b> (un único mensaje que circula; solo quien lo tiene usa el recurso): un buzón con un mensaje inicial donde cada uno hace <code>receive</code> para entrar y <code>send</code> para salir se comporta como un semáforo inicializado en 1.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 10.2 · ¿Puede haber interbloqueo con mensajes?</p><details><summary>Ver resolución</summary><div class="sol"><p>Sí. Si A hace <code>receive(de B)</code> y B hace <code>receive(de A)</code> antes de enviar, ambos esperan para siempre. También con envío síncrono si ambos hacen <code>send</code> al otro primero. Se previene ordenando la comunicación (uno envía primero), con buzones asíncronos o con timeouts.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 10.3 · Síncrono o asíncrono</p><p>Elegí: (a) registro de eventos de un servidor; (b) confirmación de un pago; (c) audio de una llamada.</p><details><summary>Ver resolución</summary><div class="sol"><p>(a) Asíncrono con buzón acotado (como la Bitacora del TP 7: no frena al pedido salvo que se llene). (b) Petición-respuesta con confirmación: el emisor necesita saber que se procesó. (c) Asíncrono con descarte: una trama vencida ya no sirve (tiempo real firme), no conviene bloquear al emisor.</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="10"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. En el pasaje de mensajes, la sincronización viene de que…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Hay un mutex global</button><button type="button" class="mc-op" data-i="1">No se puede recibir algo que no se envió</button><button type="button" class="mc-op" data-i="2">Todo es FIFO</button><button type="button" class="mc-op" data-i="3">Se usa CAS</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. Envío síncrono (rendezvous):</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">El emisor sigue sin esperar</button><button type="button" class="mc-op" data-i="1">Emisor y receptor deben encontrarse</button><button type="button" class="mc-op" data-i="2">Usa buzón ilimitado</button><button type="button" class="mc-op" data-i="3">Es lo mismo que RPC asíncrona</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. Un buzón acotado lleno con envío asíncrono…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Descarta siempre</button><button type="button" class="mc-op" data-i="1">Obliga al emisor a esperar</button><button type="button" class="mc-op" data-i="2">Crece solo</button><button type="button" class="mc-op" data-i="3">Despierta al receptor</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. Que send asíncrono retorne acredita…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Que el receptor procesó el mensaje</button><button type="button" class="mc-op" data-i="1">Solo que entró al canal</button><button type="button" class="mc-op" data-i="2">Que hubo respuesta</button><button type="button" class="mc-op" data-i="3">Nada</button></div><p class="mc-ex" hidden>Hace falta una confirmación.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. Nombrado indirecto significa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Nombrar al proceso destino</button><button type="button" class="mc-op" data-i="1">Usar un buzón o canal</button><button type="button" class="mc-op" data-i="2">Usar IPs</button><button type="button" class="mc-op" data-i="3">Usar RPC</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="0"><p class="mc-q">6. En Ada, un servidor atiende llamadas con…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">accept</button><button type="button" class="mc-op" data-i="1">notify</button><button type="button" class="mc-op" data-i="2">wait</button><button type="button" class="mc-op" data-i="3">join</button></div><p class="mc-ex" hidden>Y select para elegir entre entries.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. En Pascal-FC/CSP, c ! x significa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Recibir x</button><button type="button" class="mc-op" data-i="1">Enviar x por c</button><button type="button" class="mc-op" data-i="2">Negar x</button><button type="button" class="mc-op" data-i="3">Cerrar c</button></div><p class="mc-ex" hidden>c ? y recibe.</p></div>
+<div class="mc" data-c="0"><p class="mc-q">8. SynchronousQueue en Java es…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Un canal de capacidad cero</button><button type="button" class="mc-op" data-i="1">Un semáforo</button><button type="button" class="mc-op" data-i="2">Un monitor</button><button type="button" class="mc-op" data-i="3">Una cola ilimitada</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. ¿Puede haber interbloqueo con mensajes?</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">No</button><button type="button" class="mc-op" data-i="1">Sí, si ambos esperan recibir antes de enviar</button><button type="button" class="mc-op" data-i="2">Solo con RPC</button><button type="button" class="mc-op" data-i="3">Solo con buzones</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. Los peers de HAProxy sincronizan tablas mediante…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Memoria compartida</button><button type="button" class="mc-op" data-i="1">Mensajes asíncronos</button><button type="button" class="mc-op" data-i="2">Un mutex de red</button><button type="button" class="mc-op" data-i="3">RPC síncrona</button></div><p class="mc-ex" hidden>De ahí la consistencia eventual.</p></div>
+<nav class="pie"><a class="ant" href="09-monitores.html">← Monitores y objetos protegidos</a><a href="index.html">Índice</a><a class="sig" href="11-distribuidos-paralelos.html">Algoritmos distribuidos y paralelos · Balanceo de carga →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>

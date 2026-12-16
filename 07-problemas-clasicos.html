@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Problemas clásicos de sincronización · Sistemas Concurrentes</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header class="barra"><a href="index.html" class="marca">Sistemas Concurrentes · Estudio</a><span class="unidad">Unidad IV</span></header>
+<div class="marco">
+<aside class="lateral"><details open><summary>Temas</summary><ol><li><a href="01-fundamentos.html"><span class=num>01</span> Concurrencia, paralelismo y orden temporal</a></li><li><a href="02-especificacion.html"><span class=num>02</span> Especificación de sistemas concurrentes</a></li><li><a href="03-bernstein-grafos.html"><span class=num>03</span> Bernstein, grafos de precedencia y cobegin</a></li><li><a href="04-hebras.html"><span class=num>04</span> Procesos, hebras y planificación</a></li><li><a href="05-bajo-nivel.html"><span class=num>05</span> Exclusión mutua de bajo nivel</a></li><li><a href="06-semaforos.html"><span class=num>06</span> Semáforos</a></li><li class=actual><a href="07-problemas-clasicos.html"><span class=num>07</span> Problemas clásicos de sincronización</a></li><li><a href="08-interbloqueo.html"><span class=num>08</span> Interbloqueo, inanición y grafos de recursos</a></li><li><a href="09-monitores.html"><span class=num>09</span> Monitores y objetos protegidos</a></li><li><a href="10-mensajes.html"><span class=num>10</span> Concurrencia por pasaje de mensajes</a></li><li><a href="11-distribuidos-paralelos.html"><span class=num>11</span> Algoritmos distribuidos y paralelos · Balanceo de carga</a></li><li><a href="12-proyecto-gateway.html"><span class=num>12</span> Proyecto integrador: API gateway concurrente</a></li><li><a href="13-tiempo-real.html"><span class=num>13</span> Sistemas de tiempo real y su control</a></li><li><a href="14-repaso.html"><span class=num>14</span> Repaso final y glosario</a></li><li><a href="15-examen.html"><span class=num>15</span> Autoevaluación: examen multiple choice</a></li></ol></details></aside>
+<main>
+<p class="tag">07 · Unidad IV</p>
+<h1>Problemas clásicos de sincronización</h1>
+<p class="bajada">Productor-consumidor, cena de filósofos, barbero dormilón y lectores-escritores, con trazas.</p>
+
+<h2>1. Productor-consumidor con búfer acotado</h2>
+<p>Un búfer acotado permite que productor y consumidor trabajen a ritmos distintos; su capacidad limita cuánto puede adelantarse el productor. En la cinta de embalaje: si está llena, espera el productor; si está vacía, espera el consumidor; al modificar la cola, ambos necesitan exclusión.</p>
+<div class="tabla"><table>
+<tr><th>Semáforo</th><th>Inicial</th><th>Qué autoriza un permiso</th></tr>
+<tr><td><code>libres</code></td><td>N</td><td>Reservar un lugar para insertar.</td></tr>
+<tr><td><code>ocupados</code></td><td>0</td><td>Reservar un elemento para retirarlo.</td></tr>
+<tr><td><code>mutex</code></td><td>1</td><td>Modificar la cola y sus índices.</td></tr>
+</table></div>
+<div class="dos"><div><pre class="codigo"><code>// Productor
+loop
+  caja = producir()      // fuera de la SC
+  wait(libres)
+  wait(mutex)
+  encolar(caja)
+  signal(mutex)
+  signal(ocupados)</code></pre></div><div><pre class="codigo"><code>// Consumidor
+loop
+  wait(ocupados)
+  wait(mutex)
+  caja = desencolar()
+  signal(mutex)
+  signal(libres)
+  consumir(caja)         // fuera de la SC</code></pre></div></div>
+<p>Primero se reserva lo que se necesita, luego se toma el mutex solo durante la modificación, y al salir se anuncia lo que ahora existe para el otro. Producir y consumir pueden tardar: van <b>fuera</b> de la sección crítica.</p>
+<h3>Traza con una cinta de 2 lugares</h3>
+<div class="tabla"><table>
+<tr><th>Después de…</th><th>Cola</th><th>libres</th><th>ocupados</th></tr>
+<tr><td>Inicio</td><td>vacía</td><td>2</td><td>0</td></tr>
+<tr><td>Se deposita A</td><td>A</td><td>1</td><td>1</td></tr>
+<tr><td>Se deposita B</td><td>A, B</td><td>0</td><td>2</td></tr>
+<tr><td>Un productor intenta C</td><td>A, B</td><td>0 (se bloquea)</td><td>2</td></tr>
+<tr><td>Se retira A y luego se deposita C</td><td>B, C</td><td>0</td><td>2</td></tr>
+</table></div>
+<p><b>Invariantes:</b> 0 ≤ tamaño ≤ N. Cuando no hay operaciones a mitad de camino, <code>libres + ocupados = N</code>.</p>
+
+<div class="caja ojo"><p class="caja-t">¿Por qué el wait del recurso va antes que el del mutex?</p><p>Con la cola vacía, si el consumidor hiciera <code>wait(mutex); wait(ocupados)</code>, se dormiría <b>reteniendo el mutex</b>: el productor nunca podría entrar a depositar. Interbloqueo. Con la cola llena pasa lo simétrico. Regla: nunca te bloquees esperando un recurso mientras retenés el mutex.</p></div>
+<p>En Java, <code>ArrayBlockingQueue</code> implementa exactamente esto (<code>put</code> bloquea si está llena, <code>take</code> si está vacía). En el TP 7, la <code>Bitacora</code> es un productor-consumidor con <code>ReentrantLock</code> y dos <code>Condition</code> (página 09); en el TP 6, la llamada de voz es una cadena de productores-consumidores con jitter buffer.</p>
+
+<h2>2. Cena de los filósofos</h2>
+<p>Cinco filósofos, cinco palillos; cada uno necesita los dos adyacentes. Si los cinco toman el izquierdo y esperan el derecho, se cierra el <b>ciclo</b>: interbloqueo.</p>
+<pre class="codigo" data-lang="pseudocódigo"><code>// Solución de clase: mesa = 4, palillo[0..4] = 1
+filosofo(i):
+  loop
+    pensar()
+    wait(mesa)                       // a lo sumo 4 intentan a la vez
+    wait(palillo[i])
+    wait(palillo[(i + 1) mod 5])
+    comer()
+    signal(palillo[(i + 1) mod 5])
+    signal(palillo[i])
+    signal(mesa)</code></pre>
+<p><b>Por qué funciona:</b> si falta al menos un participante en el anillo, la cadena de quienes retienen su primer palillo no puede cerrarse; alguien consigue los dos, come y libera. Con 5 palillos pueden comer a la vez, como máximo, 2 filósofos.</p>
+<div class="tabla"><table>
+<tr><th>Alternativa</th><th>Qué condición de Coffman rompe</th></tr>
+<tr><td>Admitir solo 4 (semáforo <code>mesa</code>)</td><td>Espera circular (el ciclo no puede completarse).</td></tr>
+<tr><td>Tomar siempre primero el palillo de <b>menor número</b> (el filósofo 4 toma 0 antes que 4)</td><td>Espera circular (orden global de recursos).</td></tr>
+<tr><td>Camarero que entrega <b>ambos juntos</b> o ninguno</td><td>Retención y espera.</td></tr>
+<tr><td>Si no consigue el segundo, suelta el primero y reintenta</td><td>Sin expropiación (se autoexpropia). Riesgo: <b>livelock</b>.</td></tr>
+</table></div>
+<p>Ninguna de estas, por sí sola, garantiza que <b>cada</b> filósofo coma: los vecinos pueden alternarse y dejar al del medio sin comer (<b>inanición</b>). Para eso hace falta una política justa (semáforos FIFO, turnos).</p>
+
+<h2>3. El barbero dormilón</h2>
+<p>Un sillón de atención y N sillas de espera. Si no hay clientes, el barbero duerme. Un cliente que llega a sala llena <b>se va</b> (esto cambia la solución respecto del búfer, donde el productor espera).</p>
+<p><b>Inicialización:</b> <code>esperando = 0</code> (dato protegido), <code>mutex = 1</code>, <code>clientes = 0</code>, <code>barberoListo = 0</code>. Los dos semáforos en cero son avisos en sentidos opuestos.</p>
+<div class="dos"><div><pre class="codigo"><code>// Cliente
+wait(mutex)
+if esperando == N:
+    signal(mutex)
+    irse(); terminar
+esperando = esperando + 1
+signal(clientes)        // despierta al barbero
+signal(mutex)
+wait(barberoListo)
+pasar_al_sillon()</code></pre></div><div><pre class="codigo"><code>// Barbero
+loop
+  wait(clientes)        // duerme si no hay
+  wait(mutex)
+  esperando = esperando - 1
+  signal(barberoListo)
+  signal(mutex)
+  cortar_pelo()</code></pre></div></div>
+<p>El cliente <b>suelta el mutex antes de esperar</b> al barbero. Si hay que respetar el orden de llegada, se usa una cola explícita con una señal por cliente. Si el cliente necesita saber cuándo terminó el corte, se agrega otro aviso de finalización.</p>
+
+<div class="caja add"><p class="caja-t">4. Lectores y escritores</p><p>Problema clásico que no aparece en los TPs pero sí en cualquier final. Muchos lectores pueden leer a la vez; un escritor necesita exclusividad total.</p><pre class="codigo"><code>// Prioridad a lectores. lectores = 0; mutex = 1; escritura = 1
+Lector:                          Escritor:
+  wait(mutex)                      wait(escritura)
+  lectores = lectores + 1          escribir()
+  if lectores == 1:                signal(escritura)
+      wait(escritura)  // el 1º bloquea a escritores
+  signal(mutex)
+  leer()
+  wait(mutex)
+  lectores = lectores - 1
+  if lectores == 0:
+      signal(escritura) // el último libera
+  signal(mutex)</code></pre><p><b>Problema:</b> si siempre hay algún lector, los escritores sufren <b>inanición</b>. Variante con prioridad a escritores: un semáforo <code>torniquete</code> que el escritor toma al llegar e impide la entrada de lectores nuevos. En Java: <code>ReentrantReadWriteLock</code> (con <code>fair = true</code> para evitar inanición).</p></div>
+<h2>Ejercicios</h2>
+<div class="ejercicio"><p class="ej-t">Ejercicio 7.1 · Varios productores y consumidores</p><p>¿La solución con <code>libres</code>, <code>ocupados</code> y <code>mutex</code> sirve con 3 productores y 2 consumidores?</p><details><summary>Ver resolución</summary><div class="sol"><p>Sí. <code>libres</code> y <code>ocupados</code> cuentan lugares y elementos sin importar cuántos hilos hay, y <code>mutex</code> evita que dos productores escriban en la misma posición o que dos consumidores retiren el mismo elemento. Con un único productor y un único consumidor sobre un arreglo circular, el mutex se podría omitir (cada uno toca su propio índice), pero con varios es imprescindible.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 7.2 · Inanición sin interbloqueo</p><p>¿Puede haber inanición en los filósofos con la solución <code>mesa = 4</code>?</p><details><summary>Ver resolución</summary><div class="sol"><p>Sí, si los semáforos no son FIFO: los filósofos 0 y 2 pueden alternarse indefinidamente y el 1 nunca consigue ambos palillos. Hay progreso global (alguien come), pero no individual. Con semáforos justos (FIFO) y comidas de duración finita, cada uno termina comiendo.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 7.3 · Barbero: ¿qué pasa si el cliente hace wait(barberoListo) antes de signal(mutex)?</p><details><summary>Ver resolución</summary><div class="sol"><p>El cliente se duerme reteniendo el mutex. El barbero, al despertar por <code>clientes</code>, hace <code>wait(mutex)</code> y queda bloqueado: nunca llega a <code>signal(barberoListo)</code>. Interbloqueo. Mismo error que el consumidor que espera con el mutex tomado.</p></div></details></div>
+<div class="ejercicio"><p class="ej-t">Ejercicio 7.4 · Sala de espera con mensajes</p><p>Rediseñá la barbería sin memoria compartida.</p><details><summary>Ver resolución</summary><div class="sol"><p>El cliente manda una solicitud identificada al encargado. El encargado responde «sin lugar» o «aceptada», y luego llama al siguiente. Si el cliente necesita saber cuándo terminó el corte, debe recibir esa confirmación: el envío inicial solo acredita el envío (página 10).</p></div></details></div>
+<h2 id="mc">Multiple choice</h2><p>Elegí una opción: se marca al instante si es correcta y aparece la explicación. <span class="mc-score" data-total="10"></span></p>
+<div class="mc" data-c="1"><p class="mc-q">1. En productor-consumidor, valores iniciales de libres, ocupados y mutex:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">0, N, 1</button><button type="button" class="mc-op" data-i="1">N, 0, 1</button><button type="button" class="mc-op" data-i="2">1, 1, 0</button><button type="button" class="mc-op" data-i="3">N, N, 1</button></div><p class="mc-ex" hidden>N lugares libres, 0 elementos, mutex libre.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">2. El consumidor debe hacer…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">wait(mutex) y luego wait(ocupados)</button><button type="button" class="mc-op" data-i="1">wait(ocupados) y luego wait(mutex)</button><button type="button" class="mc-op" data-i="2">Solo wait(mutex)</button><button type="button" class="mc-op" data-i="3">signal(ocupados) primero</button></div><p class="mc-ex" hidden>Esperar el recurso reteniendo el mutex produce interbloqueo.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">3. Con varios productores y consumidores, el mutex…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Se puede omitir</button><button type="button" class="mc-op" data-i="1">Es imprescindible</button><button type="button" class="mc-op" data-i="2">Se reemplaza por sleep</button><button type="button" class="mc-op" data-i="3">Va en 0</button></div><p class="mc-ex" hidden>Evita escribir la misma posición o retirar el mismo elemento.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">4. Invariante sin operaciones a mitad de camino:</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">libres = ocupados</button><button type="button" class="mc-op" data-i="1">libres + ocupados = N</button><button type="button" class="mc-op" data-i="2">libres · ocupados = N</button><button type="button" class="mc-op" data-i="3">libres = N siempre</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">5. En los filósofos, el semáforo mesa = 4 rompe…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Exclusión mutua</button><button type="button" class="mc-op" data-i="1">Espera circular</button><button type="button" class="mc-op" data-i="2">Sin expropiación</button><button type="button" class="mc-op" data-i="3">Nada</button></div><p class="mc-ex" hidden>El anillo no puede cerrarse.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">6. Tomar siempre primero el palillo de menor número rompe…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Retención y espera</button><button type="button" class="mc-op" data-i="1">Espera circular</button><button type="button" class="mc-op" data-i="2">Exclusión mutua</button><button type="button" class="mc-op" data-i="3">Sin expropiación</button></div><p class="mc-ex" hidden>Orden global de recursos.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">7. Con 5 palillos, como máximo comen a la vez…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">1</button><button type="button" class="mc-op" data-i="1">2</button><button type="button" class="mc-op" data-i="2">3</button><button type="button" class="mc-op" data-i="3">5</button></div><p class="mc-ex" hidden></p></div>
+<div class="mc" data-c="1"><p class="mc-q">8. En el barbero dormilón, si la sala está llena el cliente…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Espera afuera</button><button type="button" class="mc-op" data-i="1">Se va</button><button type="button" class="mc-op" data-i="2">Despierta al barbero</button><button type="button" class="mc-op" data-i="3">Toma el sillón</button></div><p class="mc-ex" hidden>Por eso difiere del búfer acotado.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">9. Lectores-escritores con prioridad a lectores puede causar…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Interbloqueo</button><button type="button" class="mc-op" data-i="1">Inanición de escritores</button><button type="button" class="mc-op" data-i="2">Dos escritores a la vez</button><button type="button" class="mc-op" data-i="3">Lecturas corruptas</button></div><p class="mc-ex" hidden>Si siempre hay algún lector.</p></div>
+<div class="mc" data-c="1"><p class="mc-q">10. ArrayBlockingQueue en Java implementa…</p><div class="mc-ops"><button type="button" class="mc-op" data-i="0">Un semáforo binario</button><button type="button" class="mc-op" data-i="1">Productor-consumidor con búfer acotado</button><button type="button" class="mc-op" data-i="2">Un spinlock</button><button type="button" class="mc-op" data-i="3">Un monitor de Ada</button></div><p class="mc-ex" hidden>put bloquea si está llena; take si está vacía.</p></div>
+<nav class="pie"><a class="ant" href="06-semaforos.html">← Semáforos</a><a href="index.html">Índice</a><a class="sig" href="08-interbloqueo.html">Interbloqueo, inanición y grafos de recursos →</a></nav>
+</main>
+</div>
+<script src="quiz.js"></script>
+</body>
+</html>
